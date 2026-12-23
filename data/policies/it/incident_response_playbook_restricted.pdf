@@ -1,0 +1,75 @@
+%PDF-1.4
+1 0 obj
+<</Type/Catalog/Pages 2 0 R>>
+endobj
+2 0 obj
+<</Type/Pages/Kids[3 0 R]/Count 1>>
+endobj
+3 0 obj
+<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</R 5 0 R/B 6 0 R>>>>>>
+endobj
+4 0 obj
+<</Length 2231>>
+stream
+BT /B 16 Tf 40 800 Td (Security Incident Response Playbook) Tj ET
+40 760 150 16 re 190 760 300 16 re S
+BT /R 9 Tf 45 765 Td (Field) Tj ET
+BT /R 9 Tf 195 765 Td (Value) Tj ET
+40 744 150 16 re 190 744 300 16 re S
+BT /R 9 Tf 45 749 Td (Document ID) Tj ET
+BT /R 9 Tf 195 749 Td (IT-102) Tj ET
+40 728 150 16 re 190 728 300 16 re S
+BT /R 9 Tf 45 733 Td (Department) Tj ET
+BT /R 9 Tf 195 733 Td (Information Technology) Tj ET
+40 712 150 16 re 190 712 300 16 re S
+BT /R 9 Tf 45 717 Td (Category) Tj ET
+BT /R 9 Tf 195 717 Td (Incident Response) Tj ET
+40 696 150 16 re 190 696 300 16 re S
+BT /R 9 Tf 45 701 Td (Version) Tj ET
+BT /R 9 Tf 195 701 Td (1.0) Tj ET
+40 680 150 16 re 190 680 300 16 re S
+BT /R 9 Tf 45 685 Td (Effective Date) Tj ET
+BT /R 9 Tf 195 685 Td (1 January 2026) Tj ET
+40 664 150 16 re 190 664 300 16 re S
+BT /R 9 Tf 45 669 Td (Last Reviewed) Tj ET
+BT /R 9 Tf 195 669 Td (15 December 2025) Tj ET
+40 648 150 16 re 190 648 300 16 re S
+BT /R 9 Tf 45 653 Td (Status) Tj ET
+BT /R 9 Tf 195 653 Td (active) Tj ET
+40 632 150 16 re 190 632 300 16 re S
+BT /R 9 Tf 45 637 Td (Allowed Roles) Tj ET
+BT /R 9 Tf 195 637 Td (IT, Admin) Tj ET
+BT /B 12 Tf 40 596 Td (Triage) Tj ET
+BT /R 10 Tf 40 578 Td (Reference code IT-IR-2X6. The on-call engineer acknowledges a reported security incident within) Tj ET
+BT /R 10 Tf 40 564 Td (15 minutes, classifies it as P1 to P4, and opens a restricted incident ticket.) Tj ET
+BT /B 12 Tf 40 542 Td (Containment for Lost or Stolen Laptops) Tj ET
+BT /R 10 Tf 40 524 Td (IT triggers remote lock immediately, revokes all active sessions, and resets the user's) Tj ET
+BT /R 10 Tf 40 510 Td (password and MFA. Remote wipe follows if the device is not recovered within 4 hours.) Tj ET
+BT /B 12 Tf 40 488 Td (Containment for Phishing and Malware) Tj ET
+BT /R 10 Tf 40 470 Td (IT isolates the affected device from the network, blocks the sender domain, and searches all) Tj ET
+BT /R 10 Tf 40 456 Td (mailboxes for the same message. The device is reimaged before it is returned.) Tj ET
+BT /B 12 Tf 40 434 Td (Evidence and Post-Incident Review) Tj ET
+BT /R 10 Tf 40 416 Td (Logs are preserved for 180 days. A post-incident review is completed within 5 working days of) Tj ET
+BT /R 10 Tf 40 402 Td (closure.) Tj ET
+endstream
+endobj
+5 0 obj
+<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>
+endobj
+6 0 obj
+<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000054 00000 n 
+0000000105 00000 n 
+0000000224 00000 n 
+0000002505 00000 n 
+0000002568 00000 n 
+trailer
+<</Size 7/Root 1 0 R>>
+startxref
+2636
+%%EOF
