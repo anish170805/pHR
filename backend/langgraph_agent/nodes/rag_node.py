@@ -1,0 +1,82 @@
+"""``rag_retrieval`` graph node: follow-up resolution and bounded retry.
+
+Retrieval, access filtering and result shaping stay in ``..rag``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from utils.config import get_router_llm
+
+from utils.llm_errors import MAX_LLM_ATTEMPTS, LLMCallError, invoke_llm
+from ..prompts import QUERY_REWRITE_PROMPT, ROUTER_USER_TEMPLATE
+from ..node_logics.rag import rag_retrieval_node
+from ..models.states import AgentState
+
+logger = logging.getLogger(__name__)
+
+MAX_ATTEMPTS = 3
+BACKOFF_SECONDS = 0.5
+CONTEXT_MESSAGES = 6
+MAX_QUERY_CHARS = 500
+
+
+def _parse_query(raw: Any) -> str:
+    content = getattr(raw, "content", None)
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("empty rewritten query")
+    return content.strip()[:MAX_QUERY_CHARS]
+
+
+def _search_query(state: AgentState, llm: Any) -> str:
+    """Resolve follow-ups; fall back to the raw message if that fails."""
+    message = state["user_message"]
+    context = state["conversation_context"][-CONTEXT_MESSAGES:]
+    if not context:  # nothing to resolve, so no LLM call
+        return message
+
+    messages = [
+        SystemMessage(QUERY_REWRITE_PROMPT),
+        HumanMessage(
+            ROUTER_USER_TEMPLATE.format(
+                conversation_context=json.dumps(context), user_message=message
+            )
+        ),
+    ]
+    try:
+        return invoke_llm(
+            llm or get_router_llm(),
+            messages,
+            parse=_parse_query,
+            attempts=MAX_LLM_ATTEMPTS,
+            label="Query rewrite",
+        )
+    except (LLMCallError, ValueError):  # ValueError: LLM not configured
+        return message
+
+
+def rag_retrieval(state: AgentState, *, llm: Any = None, retrieve: Any = None) -> dict:
+    """Return ``retrieved_chunks`` and ``rag_error`` only."""
+    try:
+        search_state = {**state, "user_message": _search_query(state, llm)}
+
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            update = rag_retrieval_node(search_state, retrieve=retrieve)
+            # No evidence and permission denials are final; only failures retry.
+            if update["rag_error"] != "RETRIEVAL_FAILED" or attempt == MAX_ATTEMPTS:
+                break
+            logger.info("Retrying retrieval (attempt %d/%d).", attempt, MAX_ATTEMPTS)
+            time.sleep(BACKOFF_SECONDS)
+        return update
+    except Exception as exc:  # noqa: BLE001 - record branch failure for fan-in
+        logger.warning("RAG branch failed unexpectedly: %s", type(exc).__name__)
+        return {"retrieved_chunks": [], "rag_error": "RETRIEVAL_FAILED"}
+
+
+__all__ = ["rag_retrieval"]

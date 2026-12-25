@@ -2,6 +2,7 @@ langchain
 langchain-core
 langchain-community
 langchain-text-splitters
+tiktoken
 python-dotenv
 pymupdf
 beautifulsoup4
@@ -17,6 +18,8 @@ langchain-weaviate
 weaviate-client
 cohere
 langchain-google-genai>=4.2.4
+langchain-groq>=1.2
+langchain-openai>=1.8
 
 mcp[cli]>=1.23,<2
 sqlalchemy>=2.0,<3

@@ -15,8 +15,9 @@ never derived from the query text.
 from __future__ import annotations
 
 import logging
+import math
 import os
-from typing import Any
+from typing import Any, Sequence
 
 import weaviate
 from langchain_core.documents import Document as LangChainDocument
@@ -47,6 +48,15 @@ except ImportError:  # pragma: no cover - exercised when running as a script
 logger = logging.getLogger(__name__)
 
 DEFAULT_TOP_K = 3
+# The evidence gate reads the best cosine over this many candidates, so the
+# accept/reject decision does not change with the caller's k.
+GATE_CANDIDATES = 20
+# Calibrated on 12 answerable + 10 unanswerable queries at k=5:
+# alpha=0.7 best cosine answerable min=0.4385, unanswerable max=0.3898.
+DEFAULT_MIN_SIMILARITY = 0.35
+DEFAULT_HYBRID_ALPHA = 0.7
+_MIN_SIMILARITY_ENV = "RETRIEVAL_MIN_SIMILARITY"
+_HYBRID_ALPHA_ENV = "RETRIEVAL_HYBRID_ALPHA"
 
 _METADATA_PROPERTIES = tuple(
     name for name in _PROPERTY_NAMES if name != DEFAULT_TEXT_KEY
@@ -110,6 +120,109 @@ def _validate_role(role: str) -> str:
             f"{', '.join(_ALLOWED_ROLES)}."
         )
     return normalized
+
+
+def _resolve_min_similarity(min_similarity: float | None) -> float:
+    raw: Any = min_similarity
+    if raw is None:
+        env_value = os.environ.get(_MIN_SIMILARITY_ENV, "").strip()
+        if env_value:
+            try:
+                raw = float(env_value)
+            except ValueError as exc:
+                raise RetrievalConfigError(
+                    f"{_MIN_SIMILARITY_ENV} must be a number between -1 and 1."
+                ) from exc
+        else:
+            raw = DEFAULT_MIN_SIMILARITY
+    if (
+        isinstance(raw, bool)
+        or not isinstance(raw, (int, float))
+        or not math.isfinite(float(raw))
+        or not -1.0 <= float(raw) <= 1.0
+    ):
+        raise RetrievalConfigError(
+            "'min_similarity' must be a finite number between -1 and 1."
+        )
+    return float(raw)
+
+
+def _resolve_hybrid_alpha(alpha: float | None) -> float:
+    raw: Any = alpha
+    if raw is None:
+        env_value = os.environ.get(_HYBRID_ALPHA_ENV, "").strip()
+        if env_value:
+            try:
+                raw = float(env_value)
+            except ValueError as exc:
+                raise RetrievalConfigError(
+                    f"{_HYBRID_ALPHA_ENV} must be a number between 0 and 1."
+                ) from exc
+        else:
+            raw = DEFAULT_HYBRID_ALPHA
+    if (
+        isinstance(raw, bool)
+        or not isinstance(raw, (int, float))
+        or not math.isfinite(float(raw))
+        or not 0.0 <= float(raw) <= 1.0
+    ):
+        raise RetrievalConfigError("'alpha' must be a finite number between 0 and 1.")
+    return float(raw)
+
+
+def _extract_vector(vector: Any) -> list[float] | None:
+    """Extract the default dense vector from a Weaviate object's vector field."""
+    if isinstance(vector, dict):
+        if "default" in vector:
+            vector = vector["default"]
+        elif vector:
+            vector = next(iter(vector.values()))
+        else:
+            return None
+    if not isinstance(vector, Sequence) or isinstance(vector, (str, bytes)):
+        return None
+    if vector and isinstance(vector[0], (list, tuple)):
+        nested = _extract_vector(vector[0])
+        return nested
+    try:
+        values = [float(value) for value in vector]
+    except (TypeError, ValueError):
+        return None
+    if not values or not all(math.isfinite(value) for value in values):
+        return None
+    return values
+
+
+def cosine_similarity(
+    left: Sequence[float],
+    right: Sequence[float],
+) -> float | None:
+    """Return cosine similarity between two dense vectors, or None if invalid."""
+    if len(left) != len(right) or not left:
+        return None
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = math.sqrt(sum(a * a for a in left))
+    right_norm = math.sqrt(sum(b * b for b in right))
+    if left_norm == 0.0 or right_norm == 0.0:
+        return None
+    return dot / (left_norm * right_norm)
+
+
+def _dense_similarity(obj: Any, query_vector: Sequence[float]) -> float | None:
+    vector = _extract_vector(getattr(obj, "vector", None))
+    if vector is not None:
+        similarity = cosine_similarity(query_vector, vector)
+        if similarity is not None:
+            return similarity
+    # Fallback for responses that expose cosine distance but not vectors.
+    distance = getattr(getattr(obj, "metadata", None), "distance", None)
+    if (
+        isinstance(distance, (int, float))
+        and not isinstance(distance, bool)
+        and math.isfinite(float(distance))
+    ):
+        return 1.0 - float(distance)
+    return None
 
 
 def _build_access_filter(role: str) -> Filter:
@@ -192,7 +305,12 @@ def _validate_collection_exists(
     _validate_cosine_index(client, collection_name)
 
 
-def _build_document(obj: Any, *, collection_name: str) -> LangChainDocument:
+def _build_document(
+    obj: Any,
+    *,
+    collection_name: str,
+    query_vector: Sequence[float] | None = None,
+) -> LangChainDocument:
     """Convert a Weaviate object into a LangChain Document."""
     properties = dict(getattr(obj, "properties", None) or {})
     text = properties.pop(DEFAULT_TEXT_KEY, None)
@@ -208,6 +326,10 @@ def _build_document(obj: Any, *, collection_name: str) -> LangChainDocument:
     score = getattr(getattr(obj, "metadata", None), "score", None)
     if score is not None:
         metadata["rrf_score"] = float(score)
+    if query_vector is not None:
+        similarity = _dense_similarity(obj, query_vector)
+        if similarity is not None:
+            metadata["cosine_similarity"] = similarity
 
     return LangChainDocument(page_content=text, metadata=metadata)
 
@@ -217,6 +339,8 @@ def retrieve_documents(
     k: int = DEFAULT_TOP_K,
     *,
     role: str,
+    min_similarity: float | None = None,
+    alpha: float | None = None,
     embeddings: Embeddings | None = None,
     collection_name: str | None = None,
 ) -> list[LangChainDocument]:
@@ -224,13 +348,20 @@ def retrieve_documents(
 
 Hybrid search combines BM25 keyword matching with dense vector similarity,
 ranked by Rank-Fusion (RRF).  Only ``active`` chunks whose ``allowed_roles``
-contain the caller's role are eligible.
+contain the caller's role are eligible. Chunks are also filtered by dense
+cosine similarity against the query vector so irrelevant results are not
+returned as policy evidence.
 
 Args:
     query: Natural-language user query (used for BM25 keyword matching).
     k: Number of documents to return (default: 3).
     role: Caller role resolved from trusted auth state. Only active chunks
         whose ``allowed_roles`` include this role are eligible.
+    min_similarity: Minimum best dense cosine similarity in [-1, 1] for the
+        query's gate candidates (at least 20). Defaults to ``RETRIEVAL_MIN_SIMILARITY`` or
+        0.35. Pass -1.0 to disable filtering.
+    alpha: Weaviate hybrid weighting in [0, 1] (1.0 = vector only, 0.0 = BM25
+        only). Defaults to ``RETRIEVAL_HYBRID_ALPHA`` or 0.7.
     embeddings: Optional pre-initialized embedding model from
         ``embedding.initialize_embeddings``. When omitted, the existing
         embedding configuration is initialized.
@@ -240,18 +371,22 @@ Args:
 Returns:
     LangChain ``Document`` objects ordered by hybrid similarity (closest
     first), preserving the policy metadata stored in Weaviate. Each
-    document's metadata includes ``rrf_score`` (rank-fusion score).
+    document's metadata includes ``rrf_score`` (rank-fusion score) and
+    ``cosine_similarity`` (dense cosine similarity) when available.
+    Returns an empty list when nothing meets the relevance threshold.
 
 Raises:
     RetrievalError: If the query or ``k`` is invalid.
     RetrievalAuthorizationError: If ``role`` is missing or unrecognized.
-    RetrievalConfigError: If the collection is missing.
+    RetrievalConfigError: If the collection is missing or threshold invalid.
     RetrievalQueryError: If the embedding or Weaviate query fails, or if
         a retrieved chunk fails the authorization post-check.
 """
     normalized_query = _validate_query(query)
     resolved_k = _validate_k(k)
     resolved_role = _validate_role(role)
+    resolved_min_similarity = _resolve_min_similarity(min_similarity)
+    resolved_alpha = _resolve_hybrid_alpha(alpha)
     resolved_name = _resolve_collection_name(collection_name)
     embedder = embeddings or initialize_embeddings()
     access_filter = _build_access_filter(resolved_role)
@@ -274,17 +409,17 @@ Raises:
             # with Rank-Fusion (RRF) ranking.
             # alpha=1.0 => pure vector (near_vector behaviour).
             # alpha=0.0 => pure BM25.
-            # We use alpha=0.5 for equal contribution of both signals.
             response = collection.query.hybrid(
                 query=normalized_query,
                 vector=query_vector,
-                limit=resolved_k,
+                limit=max(resolved_k, GATE_CANDIDATES),
                 query_properties=list(BM25_PROPERTIES),
                 fusion_type=HybridFusion.RANKED,
                 filters=access_filter,
                 return_properties=_RETURN_PROPERTIES,
-                return_metadata=MetadataQuery(score=True),
-                alpha=0.5,
+                return_metadata=MetadataQuery(score=True, distance=True),
+                include_vector=True,
+                alpha=resolved_alpha,
             )
         except Exception as exc:  # noqa: BLE001 - normalize query failures
             raise RetrievalQueryError(
@@ -294,27 +429,55 @@ Raises:
     finally:
         _close_client(client)
 
-    documents = [
-        _build_document(obj, collection_name=resolved_name)
+    all_documents = [
+        _build_document(
+            obj,
+            collection_name=resolved_name,
+            query_vector=query_vector,
+        )
         for obj in response.objects
     ]
 
-    _validate_retrieved_access(documents, resolved_role)
+    _validate_retrieved_access(all_documents, resolved_role)
+
+    best_cosine = max(
+        (
+            float(
+                document.metadata.get("cosine_similarity", 1.0)
+                if document.metadata.get("cosine_similarity") is not None
+                else 1.0
+            )
+            for document in all_documents
+        ),
+        default=-1.0,
+    )
+    documents = (
+        all_documents[:resolved_k] if best_cosine >= resolved_min_similarity else []
+    )
 
     logger.info(
-        "Retrieved %d document(s) from Weaviate collection '%s' using hybrid "
-        "search (BM25 + vector, alpha=0.5).",
+        "Retrieved %d/%d document(s) from Weaviate collection '%s' using hybrid "
+        "search (BM25 + vector, alpha=%.2f, best_cosine=%.4f, "
+        "min_similarity=%.2f).",
         len(documents),
+        len(all_documents),
         resolved_name,
+        resolved_alpha,
+        best_cosine,
+        resolved_min_similarity,
     )
     return documents
 
 
 __all__ = [
+    "DEFAULT_HYBRID_ALPHA",
+    "DEFAULT_MIN_SIMILARITY",
     "DEFAULT_TOP_K",
+    "GATE_CANDIDATES",
     "RetrievalAuthorizationError",
     "RetrievalConfigError",
     "RetrievalError",
     "RetrievalQueryError",
+    "cosine_similarity",
     "retrieve_documents",
 ]

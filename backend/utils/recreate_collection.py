@@ -1,9 +1,19 @@
 """Delete the Weaviate collection; the ingestion pipeline recreates it.
 
-Usage (from the project root):
-    python backend/recreate_collection.py
+Usage (from the project root or ``backend``):
+    python backend/utils/recreate_collection.py
+    python utils/recreate_collection.py
     python backend/rag/pipeline.py
 """
+
+import sys
+from pathlib import Path
+
+# When this file is run by path, Python adds ``backend/utils`` to sys.path,
+# rather than the ``backend`` directory that contains the ``rag`` package.
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 from rag.embedding import _resolve_collection_name, connect_weaviate
 

@@ -53,7 +53,7 @@ def precision_at_k(retrieved: list, relevant: list, k: int = 5) -> float:
         return 0.0
     retrieved_top_k = retrieved[:k]
     relevant_set = set(relevant)
-    return _intersection_count(retrieved_top_K if False else retrieved_top_k, relevant) / k
+    return _intersection_count(retrieved_top_k, relevant) / k
 
 
 def recall_at_k(retrieved: list, relevant: list, k: int = 5) -> float:

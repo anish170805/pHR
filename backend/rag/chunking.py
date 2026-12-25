@@ -34,8 +34,12 @@ logger = logging.getLogger(__name__)
 
 PathLike = Union[str, Path]
 
-DEFAULT_CHUNK_SIZE = 500
-DEFAULT_CHUNK_OVERLAP = 75
+DEFAULT_CHUNK_SIZE_TOKENS = 500
+DEFAULT_CHUNK_OVERLAP_TOKENS = 75
+DEFAULT_TOKEN_ENCODING = "cl100k_base"
+# Backwards-compatible names; units are tokens, not characters.
+DEFAULT_CHUNK_SIZE = DEFAULT_CHUNK_SIZE_TOKENS
+DEFAULT_CHUNK_OVERLAP = DEFAULT_CHUNK_OVERLAP_TOKENS
 DEFAULT_OUTPUT_PATH = Path(__file__).with_name("chunks.json")
 
 VALID_ROLES = ("Employee", "HR", "IT", "Admin")
@@ -383,9 +387,36 @@ def _section_metadata(
     return section, section_path
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw!r}.") from exc
+
+
+def _resolve_chunk_setting(value: int | None, env_name: str, default: int) -> int:
+    if value is None:
+        return _env_int(env_name, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{env_name} must be a positive integer.")
+    return value
+
+
+def _resolve_encoding(encoding_name: str | None) -> str:
+    return (
+        encoding_name
+        or os.environ.get("CHUNK_TOKEN_ENCODING", "").strip()
+        or DEFAULT_TOKEN_ENCODING
+    )
+
+
 def _build_splitter(
     chunk_size: int,
     chunk_overlap: int,
+    encoding_name: str = DEFAULT_TOKEN_ENCODING,
 ) -> RecursiveCharacterTextSplitter:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be greater than 0.")
@@ -394,7 +425,10 @@ def _build_splitter(
     if chunk_overlap >= chunk_size:
         raise ValueError("chunk_overlap must be smaller than chunk_size.")
 
-    return RecursiveCharacterTextSplitter(
+    # Token-based splitting: size/overlap are measured in tokens using the
+    # configured tiktoken encoding, not characters.
+    return RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+        encoding_name=encoding_name,
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
         separators=["\n\n", "\n", ". ", " ", ""],
@@ -406,11 +440,16 @@ def chunk_loaded_documents(
     documents: Iterable[LoadedDocument],
     *,
     base_dir: PathLike | None = None,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
-    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
+    chunk_size: int | None = None,
+    chunk_overlap: int | None = None,
+    encoding_name: str | None = None,
     errors: list[str] | None = None,
 ) -> dict[str, Any]:
     """Chunk already-loaded documents and return document + chunk metadata.
+
+    ``chunk_size`` and ``chunk_overlap`` are measured in tokens. When omitted,
+    they default to ``CHUNK_SIZE_TOKENS`` / ``CHUNK_OVERLAP_TOKENS`` from the
+    environment (falling back to 500 / 75 tokens).
 
     If ``errors`` is given, a bad document is recorded there and skipped.
 
@@ -418,7 +457,17 @@ def chunk_loaded_documents(
       - ``documents``: document-level metadata (including content hash/counts)
       - ``chunks``: flat list of chunk records matching the schema metadata
     """
-    splitter = _build_splitter(chunk_size, chunk_overlap)
+    resolved_chunk_size = _resolve_chunk_setting(
+        chunk_size, "CHUNK_SIZE_TOKENS", DEFAULT_CHUNK_SIZE_TOKENS
+    )
+    resolved_chunk_overlap = _resolve_chunk_setting(
+        chunk_overlap, "CHUNK_OVERLAP_TOKENS", DEFAULT_CHUNK_OVERLAP_TOKENS
+    )
+    splitter = _build_splitter(
+        resolved_chunk_size,
+        resolved_chunk_overlap,
+        _resolve_encoding(encoding_name),
+    )
     resolved_base = Path(base_dir).expanduser() if base_dir is not None else None
 
     document_records: list[dict[str, Any]] = []
@@ -546,12 +595,13 @@ def chunk_loaded_documents(
         all_chunks.extend(document_chunks)
 
         logger.info(
-            "Chunked %s into %d chunks (%d sections, chunk_size=%d, overlap=%d).",
+            "Chunked %s into %d chunks (%d sections, chunk_size=%d tokens, "
+            "overlap=%d tokens).",
             doc_meta["source_file"],
             len(document_chunks),
             len(section_docs),
-            chunk_size,
-            chunk_overlap,
+            resolved_chunk_size,
+            resolved_chunk_overlap,
         )
 
     return {"documents": document_records, "chunks": all_chunks}
@@ -561,16 +611,17 @@ def chunk_documents(
     documents: Iterable[LoadedDocument],
     *,
     base_dir: PathLike | None = None,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
-    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
+    chunk_size: int | None = None,
+    chunk_overlap: int | None = None,
+    encoding_name: str | None = None,
     errors: list[str] | None = None,
 ) -> dict[str, Any]:
     """Chunk already-loaded documents and return document + chunk metadata.
 
-    This is the pipeline boundary: pass the output of
-    ``data_load.load_documents(...)`` here. ``base_dir`` controls how
-    ``source_file`` paths are made relative; when omitted, the common parent
-    directory of the loaded documents is used.
+    Sizes are measured in tokens. This is the pipeline boundary: pass the
+    output of ``data_load.load_documents(...)`` here. ``base_dir`` controls
+    how ``source_file`` paths are made relative; when omitted, the common
+    parent directory of the loaded documents is used.
     """
     loaded_documents = list(documents)
 
@@ -595,6 +646,7 @@ def chunk_documents(
         base_dir=base_dir,
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
+        encoding_name=encoding_name,
         errors=errors,
     )
 
@@ -644,15 +696,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--chunk-size",
+        "--chunk-size-tokens",
+        dest="chunk_size",
         type=int,
-        default=DEFAULT_CHUNK_SIZE,
-        help=f"Maximum chunk size in characters (default: {DEFAULT_CHUNK_SIZE}).",
+        default=None,
+        help=(
+            "Maximum chunk size in tokens "
+            f"(default: CHUNK_SIZE_TOKENS or {DEFAULT_CHUNK_SIZE_TOKENS})."
+        ),
     )
     parser.add_argument(
         "--chunk-overlap",
+        "--chunk-overlap-tokens",
+        dest="chunk_overlap",
         type=int,
-        default=DEFAULT_CHUNK_OVERLAP,
-        help=f"Chunk overlap in characters (default: {DEFAULT_CHUNK_OVERLAP}).",
+        default=None,
+        help=(
+            "Chunk overlap in tokens "
+            f"(default: CHUNK_OVERLAP_TOKENS or {DEFAULT_CHUNK_OVERLAP_TOKENS})."
+        ),
+    )
+    parser.add_argument(
+        "--token-encoding",
+        default=None,
+        help=f"tiktoken encoding (default: CHUNK_TOKEN_ENCODING or {DEFAULT_TOKEN_ENCODING}).",
     )
     parser.add_argument(
         "--no-recursive",
@@ -689,6 +756,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             base_dir=base_dir,
             chunk_size=args.chunk_size,
             chunk_overlap=args.chunk_overlap,
+            encoding_name=args.token_encoding,
             errors=errors,
         )
         save_chunks(result, args.output)
@@ -709,8 +777,11 @@ __all__ = [
     "ChunkMetadata",
     "ChunkingError",
     "DEFAULT_CHUNK_OVERLAP",
+    "DEFAULT_CHUNK_OVERLAP_TOKENS",
     "DEFAULT_CHUNK_SIZE",
+    "DEFAULT_CHUNK_SIZE_TOKENS",
     "DEFAULT_OUTPUT_PATH",
+    "DEFAULT_TOKEN_ENCODING",
     "chunk_documents",
     "chunk_loaded_documents",
     "save_chunks",
