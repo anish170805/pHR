@@ -8,6 +8,7 @@ An HR and IT helpdesk with text chat and live voice. Policy questions are answer
 - Voice mode: the agent greets first, with live transcript, waveform and mute/stop
 - One LangGraph agent and one security pipeline for both modes
 - Role-based access (Employee, HR, IT, Admin)
+- Mock helpdesk tickets: raise an HR or IT ticket by text or voice, with confirmation
 - Input guardrails (validation, prompt-injection rail, PII redaction, rate limits) and output checks (schema, citations, prompt leakage, PII redaction)
 
 ## Tech stack
@@ -52,6 +53,8 @@ flowchart TD
     C -->|no| D[Redact PII]
     D --> E{Intent router}
     E -->|"small talk, clarify, reject"| F[Fixed reply]
+    E -->|ticket| T["Collect, confirm, create ticket"]
+    T --> K
     E -->|policy| G["RAG retrieval (role filtered)"]
     E -->|own records| H[MCP tool call]
     E -->|both| I["RAG + MCP in parallel"]
@@ -197,6 +200,28 @@ npm run dev
 ```
 
 Open http://localhost:3000 and sign in with a seeded account (see `data/database/seed_data.json`; the password is `SEED_USER_PASSWORD`). The MCP server starts automatically over stdio. The voice worker is only needed for voice mode.
+
+## Tickets (mock integration)
+
+This is a local mock stored in PostgreSQL. It is not connected to Monday.com or any other ticket system.
+
+For an existing database, add the table once (safe to re-run). A fresh database already gets it from `schema.sql`.
+
+```powershell
+python backend\db\migrations\apply_tickets.py
+```
+
+**Behaviour.** Ask to raise a ticket, or report a fault or HR problem. The agent asks for anything missing, shows a summary and creates the ticket only after a clear "yes". "No" or "cancel" discards it, a change such as "make it urgent" asks again, and an unrelated message drops the draft. "How do I..." questions are still answered from policy.
+
+**Input** (`create_ticket`, extra fields rejected): `title` (3-120), `description` (10-2000), `category` (`HR`, `IT`), `priority` (`low`, `medium`, `high`, `urgent`).
+
+**Output:** `success`, `ticket_id` (`PHR-1001` onwards), `status`, `category`, `priority`, `message`.
+
+**Persistence.** Table `tickets`, written through `DATABASE_URL`. One transaction takes a per-employee advisory lock, returns a matching open ticket (same category and title, ignoring case) or inserts a new one. The draft is in memory on the chat session.
+
+**Security.** `employee_id` comes only from the signed-in session. Any role may raise tickets for itself only; there is no new permission. Every read filters by `employee_id`, the MCP role has no access to the table, square brackets are removed from the text, and database errors are never shown.
+
+**Testing.** `python -m pytest tests\langgraph_agent\test_tickets.py` from `backend\` (fake LLMs and table).
 
 ## Tests
 

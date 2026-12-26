@@ -3,7 +3,7 @@
 from typing import Literal, NotRequired, TypedDict
 
 Role = Literal["Employee", "HR", "IT", "Admin"]
-Route = Literal["RAG", "MCP", "REJECT", "CLARIFY"]
+Route = Literal["RAG", "MCP", "REJECT", "CLARIFY", "TICKET"]
 
 
 class AgentState(TypedDict):
@@ -14,6 +14,7 @@ class AgentState(TypedDict):
     conversation_id: str
     conversation_context: list[dict]
     channel: NotRequired[str]  # set for voice turns only
+    ticket_draft: NotRequired[dict | None]  # pending ticket, kept on the session
 
     # Trusted identity context; supplied by the application
     employee_id: str

@@ -47,6 +47,11 @@ class Session:
         self._max_messages = max_messages
         self._max_chars = max_chars
         self._messages: list[dict] = []
+        self.ticket_draft: dict | None = None  # unconfirmed ticket, if any
+
+    def set_ticket_draft(self, draft: dict | None) -> None:
+        if not self.closed:
+            self.ticket_draft = dict(draft) if draft else None
 
     def history(self) -> list[dict]:
         return [dict(message) for message in self._messages]
@@ -61,10 +66,12 @@ class Session:
     def close(self) -> None:
         self.closed = True
         self._messages.clear()
+        self.ticket_draft = None
 
     def reset(self, role: str) -> None:
         self.role = role
         self._messages.clear()
+        self.ticket_draft = None
 
 
 class SessionStore:

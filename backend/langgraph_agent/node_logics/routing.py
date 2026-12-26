@@ -17,6 +17,7 @@ from utils.llm_errors import (
 )
 from ..events import emit_status
 from ..greetings import small_talk_reply
+from .ticket import confirmation_reply
 from ..prompts import ROUTER_SYSTEM_PROMPT, ROUTER_USER_TEMPLATE
 from ..models.schema import (
     InvalidRouteCombinationError,
@@ -78,9 +79,20 @@ def intent_router(
     config: RunnableConfig | None = None,
 ) -> dict:
     emit_status("understanding", config)
+    draft = state.get("ticket_draft")
+    awaiting = bool(draft and draft.get("awaiting_confirmation"))
+    if draft:
+        # A clear yes/no about a pending ticket needs no LLM. While details are
+        # still being collected only "no"/"cancel" is meaningful.
+        reply = confirmation_reply(state["user_message"])
+        if reply is False or (awaiting and reply is True):
+            return {"routes": ["TICKET"], "routing_reason": "Ticket confirmation."}
     if small_talk_reply(state["user_message"]):
         # Terminal route; fixed_response supplies the greeting.
-        return {"routes": ["CLARIFY"], "routing_reason": "Small talk."}
+        update = {"routes": ["CLARIFY"], "routing_reason": "Small talk."}
+        if awaiting:
+            update["ticket_draft"] = None
+        return update
     builders = [
         (
             lambda build=build: build().with_structured_output(
@@ -119,7 +131,14 @@ def intent_router(
             "routing_reason": reason,
         }
 
-    return {"routes": decision.routes, "routing_reason": decision.reason}
+    routes = decision.routes
+    update = {"routes": routes, "routing_reason": decision.reason}
+    if draft:
+        if not awaiting and routes == ["CLARIFY"]:
+            update["routes"] = ["TICKET"]  # likely an answer to our question
+        elif routes != ["TICKET"]:
+            update["ticket_draft"] = None  # the employee moved on
+    return update
 
 
 __all__ = [

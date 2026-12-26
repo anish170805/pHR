@@ -21,6 +21,7 @@ VALID_ROUTE_COMBINATIONS: frozenset[frozenset[Route]] = frozenset(
         frozenset({"RAG", "MCP"}),
         frozenset({"REJECT"}),
         frozenset({"CLARIFY"}),
+        frozenset({"TICKET"}),
     }
 )
 
@@ -33,8 +34,8 @@ def validate_route_combination(routes: Sequence[Route]) -> list[Route]:
     """Validate and return the route combination selected by the router.
 
     Application-side validation runs after the structured router output is
-    parsed. A terminal route (``REJECT``/``CLARIFY``) must not be combined with
-    a functional route (``RAG``/``MCP``).
+    parsed. A terminal route (``REJECT``/``CLARIFY``) or ``TICKET`` must not be
+    combined with another route.
     """
     normalized = list(routes)
     if not normalized:
@@ -44,7 +45,7 @@ def validate_route_combination(routes: Sequence[Route]) -> list[Route]:
 
     if frozenset(normalized) not in VALID_ROUTE_COMBINATIONS:
         raise InvalidRouteCombinationError(
-            "routes must be one of [RAG], [MCP], [RAG, MCP], [REJECT], or [CLARIFY]"
+            "routes must be one of [RAG], [MCP], [RAG, MCP], [REJECT], [CLARIFY] or [TICKET]"
         )
     return normalized
 

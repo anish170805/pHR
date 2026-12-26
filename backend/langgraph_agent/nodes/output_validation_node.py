@@ -11,6 +11,7 @@ from ..prompts import (
     MCP_SYSTEM_PROMPT,
     QUERY_REWRITE_PROMPT,
     ROUTER_SYSTEM_PROMPT,
+    TICKET_EXTRACTION_PROMPT,
     VOICE_STYLE_PROMPT,
 )
 from .fixed_response import UNAVAILABLE_MESSAGE
@@ -61,6 +62,7 @@ PROMPT_RUNS = frozenset().union(
             ROUTER_SYSTEM_PROMPT.split("EXAMPLES")[0],
             MCP_SYSTEM_PROMPT.split("TOOLS")[0],
             MCP_SYSTEM_PROMPT.split("RULES")[-1],
+            TICKET_EXTRACTION_PROMPT,
         ),
     )
 )

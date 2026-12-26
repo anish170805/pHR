@@ -69,4 +69,23 @@ CREATE INDEX ix_auth_sessions_employee_id ON auth_sessions (employee_id);
 CREATE INDEX ix_auth_sessions_active_expiry
     ON auth_sessions (expires_at) WHERE revoked_at IS NULL;
 
+-- Helpdesk tickets (mock integration). Not granted to phr_mcp_ro.
+CREATE SEQUENCE ticket_id_seq START WITH 1001;
+
+CREATE TABLE tickets (
+    id          BIGINT        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    ticket_id   VARCHAR(20)   NOT NULL UNIQUE
+        DEFAULT ('PHR-' || nextval('ticket_id_seq')),
+    employee_id VARCHAR(10)   NOT NULL REFERENCES employees (employee_id),
+    title       VARCHAR(120)  NOT NULL CHECK (char_length(title) >= 3),
+    description VARCHAR(2000) NOT NULL CHECK (char_length(description) >= 10),
+    category    VARCHAR(2)    NOT NULL CHECK (category IN ('HR', 'IT')),
+    priority    VARCHAR(6)    NOT NULL CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
+    status      VARCHAR(20)   NOT NULL DEFAULT 'open',
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ix_tickets_employee_status ON tickets (employee_id, status);
+
 COMMIT;

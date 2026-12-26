@@ -31,6 +31,7 @@ _PUBLIC_TOOL_NAMES = frozenset(
         "get_my_leave_history",
         "get_my_leave_request_status",
         "get_employee_leave_balance",
+        "create_ticket",
     }
 )
 
@@ -103,6 +104,8 @@ async def _run_agent_core(
 
     async with store.turn(context) as session:
         state = build_initial_state(context, message, session.history())
+        if session.ticket_draft:
+            state["ticket_draft"] = dict(session.ticket_draft)
         if on_tool_event is not None or on_status_event is not None:
             result = await graph.ainvoke(
                 state,
@@ -117,6 +120,12 @@ async def _run_agent_core(
             )
         else:
             result = await graph.ainvoke(state)
+        # A blocked reply was never shown, so nothing may be confirmed against it.
+        session.set_ticket_draft(
+            None
+            if result.get("execution_status") == "BLOCKED"
+            else result.get("ticket_draft")
+        )
         if _should_remember(result):
             session.append(message, result["response"])
 

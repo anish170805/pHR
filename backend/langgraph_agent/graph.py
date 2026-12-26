@@ -1,6 +1,7 @@
 """LangGraph wiring for the pHR agent.
 
 intent_router -> fixed_response ------------------------> validate_output -> END
+              -> ticket -------------------------------> validate_output -> END
               -> rag_retrieval / mcp_execution / rag_and_mcp
                      -> generate_response -------------> validate_output -> END
 
@@ -17,6 +18,7 @@ from .nodes.output_validation_node import validate_output
 from .nodes.parallel_node import rag_and_mcp
 from .nodes.rag_node import rag_retrieval
 from .nodes.response_node import generate_response
+from .nodes.ticket_node import ticket
 from .node_logics.routing import intent_router
 from .models.states import AgentState
 
@@ -27,6 +29,8 @@ PARALLEL_ROUTE = frozenset({"RAG", "MCP"})
 def route_after_intent(state: AgentState) -> str:
     """Choose exactly the source node(s) requested by the router."""
     routes = frozenset(state["routes"])
+    if routes == frozenset({"TICKET"}):
+        return "ticket"
     if routes == PARALLEL_ROUTE:
         return "rag_and_mcp"
     if routes == frozenset({"RAG"}):
@@ -42,6 +46,7 @@ def build_graph():
 
     builder.add_node("intent_router", intent_router)
     builder.add_node("fixed_response", fixed_response)
+    builder.add_node("ticket", ticket)
     builder.add_node("rag_retrieval", rag_retrieval)
     builder.add_node("mcp_execution", mcp_execution)
     builder.add_node("rag_and_mcp", rag_and_mcp)
@@ -52,7 +57,7 @@ def build_graph():
     builder.add_conditional_edges(
         "intent_router",
         route_after_intent,
-        ["fixed_response", *SOURCE_NODES.values(), "rag_and_mcp"],
+        ["fixed_response", "ticket", *SOURCE_NODES.values(), "rag_and_mcp"],
     )
     # Single-source routes continue directly to response generation.
     builder.add_edge("rag_retrieval", "generate_response")
@@ -61,6 +66,7 @@ def build_graph():
     builder.add_edge("rag_and_mcp", "generate_response")
     builder.add_edge("generate_response", "validate_output")
     builder.add_edge("fixed_response", "validate_output")
+    builder.add_edge("ticket", "validate_output")
     builder.add_edge("validate_output", END)
 
     return builder.compile()
