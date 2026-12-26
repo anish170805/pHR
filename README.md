@@ -79,7 +79,7 @@ pHR/
 │   │   ├── security/        input and output guardrails
 │   │   ├── voice/           voice sessions, internal endpoint, LiveKit worker
 │   │   └── main.py          FastAPI entry point
-│   ├── db/                  connection and migrations
+│   ├── db/                  connection, ticket store and migrations
 │   ├── langgraph_agent/     graph, nodes, routing, prompts
 │   ├── mcp/                 MCP server, client, DB scripts
 │   ├── rag/                 load, chunk, embed, retrieve, evaluate
@@ -221,16 +221,24 @@ python backend\db\migrations\apply_tickets.py
 
 **Security.** `employee_id` comes only from the signed-in session. Any role may raise tickets for itself only; there is no new permission. Every read filters by `employee_id`, the MCP role has no access to the table, square brackets are removed from the text, and database errors are never shown.
 
-**Testing.** `python -m pytest tests\langgraph_agent\test_tickets.py` from `backend\` (fake LLMs and table).
+**Testing.** From `backend\` with the venv active, run `python -m pytest tests\langgraph_agent\test_tickets.py -v` (31 tests using fake LLMs and a fake table). The same behaviour is covered through the real LangGraph wiring.
+
+**Limitations.** Drafts live in server memory and are lost on restart. Only clear whole-message replies such as `yes`, `confirm` or `go ahead` submit; `ok` does not. If a draft is already awaiting confirmation, asking to raise a ticket again re-shows that draft instead of starting a new one; say `no` or `cancel` first. Duplicate warnings rely on the model's title/category extraction, so a reworded title can still create a second ticket. There is no ticket status lookup yet. Pasting a Python traceback into a ticket may trip the output validator.
 
 ## Tests
 
 ```powershell
-pip install pytest
-python -m pytest backend\tests
+cd D:\pHR\backend
+.\venv\Scripts\Activate.ps1
+python -m pytest tests
 ```
 
 Some tests call live services and need real keys in `.env`.
+
+Known pre-existing full-suite issues (not ticket-related):
+- `tests\rag\test_threshold.py` fails at collection because it imports `langgraph_agent.rag`; the helpers live in `langgraph_agent.node_logics.rag`.
+- `tests\langgraph_agent\test_fixed_response.py` expects no `citation_ids` field in fixed replies, but `fixed_response` returns one.
+- `tests\langgraph_agent\test_routing_live.py` expects `CLARIFY` for `"Can I take leave next week?"` while the live router returns `RAG` + `MCP`.
 
 ## More documentation
 
