@@ -78,7 +78,7 @@ async def call_tool(
         timeout = _resolve_timeout(timeout_seconds)
     except ValueError as exc:
         logger.error("Invalid MCP timeout configuration: %s", exc)
-        return {"tool": tool, "ok": False, "data": None, "error_code": "UPSTREAM_ERROR"}
+        return {"tool": tool, "ok": False, "data": None, "error_code": "INTERNAL_ERROR"}
 
     try:
         return await asyncio.wait_for(

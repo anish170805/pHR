@@ -29,6 +29,13 @@ MAX_QUERY_CHARS = 500
 
 def _parse_query(raw: Any) -> str:
     content = getattr(raw, "content", None)
+    if isinstance(content, list):  # Gemini returns content blocks, not a string
+        content = "".join(
+            block if isinstance(block, str) else block.get("text", "")
+            for block in content
+            if isinstance(block, str)
+            or (isinstance(block, dict) and block.get("type") == "text")
+        )
     if not isinstance(content, str) or not content.strip():
         raise ValueError("empty rewritten query")
     return content.strip()[:MAX_QUERY_CHARS]

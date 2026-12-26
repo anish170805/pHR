@@ -29,7 +29,13 @@ from dotenv import load_dotenv
 from langchain_core.documents import Document as LangChainDocument
 from langchain_core.embeddings import Embeddings
 from langchain_weaviate import WeaviateVectorStore
-from weaviate.classes.config import Configure, DataType, Property, VectorDistances
+from weaviate.classes.config import (
+    Configure,
+    DataType,
+    Property,
+    Tokenization,
+    VectorDistances,
+)
 from weaviate.classes.query import Filter
 from weaviate.classes.init import Auth
 from weaviate.exceptions import WeaviateBaseError
@@ -85,6 +91,8 @@ _COLLECTION_PROPERTIES: tuple[tuple[str, DataType, bool], ...] = (
     ("text", DataType.TEXT, False),
 )
 _PROPERTY_NAMES = tuple(name for name, _, _ in _COLLECTION_PROPERTIES)
+# Categorical values matched whole. WORD tokenization drops "IT" as a stopword.
+_FIELD_TOKENIZED = frozenset({"allowed_roles"})
 _METADATA_ATTRIBUTES = tuple(
     name for name in _PROPERTY_NAMES if name != DEFAULT_TEXT_KEY
 )
@@ -241,7 +249,7 @@ def connect_weaviate() -> weaviate.WeaviateClient:
         if not client.is_ready():
             raise WeaviateConnectionError(
                 "Connected to Weaviate Cloud, but the cluster is not ready."
-            )
+            ) from ConnectionError("cluster not ready")  # transient
         return client
     except WeaviateConnectionError:
         if client is not None:
@@ -271,6 +279,8 @@ def _schema_properties() -> list[Property]:
             kwargs["index_filterable"] = True
         if data_type in (DataType.TEXT, DataType.TEXT_ARRAY):
             kwargs["index_searchable"] = name in BM25_PROPERTIES
+        if name in _FIELD_TOKENIZED:
+            kwargs["tokenization"] = Tokenization.FIELD
         properties.append(Property(name=name, data_type=data_type, **kwargs))
     return properties
 
@@ -328,6 +338,14 @@ def _validate_collection_config(collection: Any, collection_name: str) -> None:
             f"Existing Weaviate collection '{collection_name}' has incompatible "
             f"property types: {', '.join(mismatched)}."
         )
+
+    for name in _FIELD_TOKENIZED:
+        tokenization = getattr(existing_properties[name], "tokenization", None)
+        if tokenization != Tokenization.FIELD:
+            raise WeaviateSchemaError(
+                f"Existing Weaviate collection '{collection_name}' must use field "
+                f"tokenization for '{name}'. Ingest into a new collection."
+            )
 
 
 def _ensure_collection(

@@ -7,13 +7,13 @@ HR/IT helpdesk assistant (in development). Policy questions are answered with RA
 | Part | State |
 |---|---|
 | Design docs (`context/`) | Done |
-| RAG: ingestion, hybrid retrieval, role filter | Done |
+| RAG: ingestion, hybrid retrieval, role filter | Done (`allowed_roles` field-tokenized; re-ingest required for older collections) |
 | RAG: evaluation | Partial (Recall@K, Precision@K; 22-query eval + 8 held-out; MRR/nDCG pending) |
 | PostgreSQL schema, seed data, roles, RLS | Done |
 | MCP server + client | Done, manually checked |
 | LangGraph agent: router, RAG/MCP nodes, fixed replies, bounded retries | Implemented (routing eval 13/14 section-11, 5/5 adversarial) |
 | LangGraph graph routing, parallel RAG+MCP, response and partial failures | Implemented; 33 focused tests pass |
-| LangGraph Agent Service and event emission | Not started |
+| LangGraph Agent Service and session context | Session context implemented and live-tested (10 focused tests pass); event emission not started |
 | FastAPI + JWT, guardrails, voice, frontend | Not started |
 
 ## Architecture
@@ -28,8 +28,11 @@ combined request runs both branches concurrently and waits for both before
 response generation. When one branch has no usable result, the answer uses the
 available branch and discloses the missing source; when neither is usable, the
 graph returns a controlled failure. Output validation checks citation integrity
-and reports `SUCCESS`, `PARTIAL`, or `FAILED`. The Agent Service and event
-emission are not implemented yet.
+and reports `SUCCESS`, `PARTIAL`, or `FAILED`. `run_agent()` in
+`backend/services/agent_service.py` is the single text/voice turn entry point:
+it adds bounded in-memory per-conversation history through `SessionStore` and
+maps graph state to `AgentResponse`. Event emission and the FastAPI wiring are
+not implemented yet.
 
 ## Layout
 
@@ -40,10 +43,12 @@ backend/
   mcp/                 server.py, queries.py, client.py
   mcp/scripts/         init_db.py, seed_db.py, verify_db.py
   langgraph_agent/     graph.py, models/, node_logics/, nodes/ (router, branch, response, validation)
+  services/            agent_service.py (run_agent), session_store.py (bounded in-memory session context)
   scripts/             test_graph.py, try_graph.py graph CLI checks
-  tests/rag/           RAG tests
+  tests/rag/           RAG tests (incl. offline schema check)
   tests/langgraph_agent/  route, partial-failure, citation, output and node tests
-  utils/               config.py (LLM provider/model config), recreate_collection.py
+  tests/services/      session context tests
+  utils/               config.py (LLM provider/model config), recreate_collection.py, verify_collection.py
 data/
   policies/            HR and IT policy PDFs
   database/            schema.sql, rls.sql, seed_data.json
@@ -128,7 +133,9 @@ python backend\rag\pipeline.py             # ingest DATA_DIR into Weaviate
 
 - Heading-aware token-based chunking (default 500/75 tokens; configurable via `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` / `CHUNK_TOKEN_ENCODING`), Cohere embeddings (1024 dims).
 - Hybrid search: BM25 on `text` and `section_path` + dense vectors, rank fusion, alpha 0.7 (`RETRIEVAL_HYBRID_ALPHA`), top 3 by default.
-- Only `active` chunks allowed for the caller's role are returned. A per-query evidence gate computes the best dense cosine similarity over up to 20 candidates (`GATE_CANDIDATES`) and rejects the whole result set when it is below `RETRIEVAL_MIN_SIMILARITY` (default 0.35), then slices to `k`.
+- Only `active` chunks allowed for the caller's role are returned. `allowed_roles` uses Weaviate `Tokenization.FIELD`, so single-word role values such as `IT` are kept exact and not dropped as English stopwords. Collections created with the previous word-tokenized schema are rejected on access and must be recreated and re-ingested (`recreate_collection.py` + `pipeline.py`).
+- A per-query evidence gate computes the best dense cosine similarity over up to 20 candidates (`GATE_CANDIDATES`) and rejects the whole result set when it is below `RETRIEVAL_MIN_SIMILARITY` (default 0.35), then slices to `k`.
+- Live role-filter check after re-ingest: all roles retrieve open HR/IT queries; IT retrieves restricted `IT-101`/`IT-102` chunks; Employee requests for restricted content return only general-role chunks or no results. Use `python backend\utils\verify_collection.py <old> <new>` for a read-only chunk comparison after migration.
 - After changing chunking settings, delete and re-ingest the collection:
   ```powershell
   python backend\utils\recreate_collection.py
@@ -195,6 +202,28 @@ Provider fields, API keys (`GROQ_API_KEY`, `GOOGLE_API_KEY`, `NVIDIA_API_KEY`),
 base URLs, temperature, and timeout are configurable via `.env`; see
 `.env.example` for bounded attempt settings.
 
+## Session context
+
+`backend/services/agent_service.py` wraps graph execution with
+`backend/services/session_store.py`, keyed by `conversation_id`:
+
+- Single-process, in-memory, not durable or shared between instances.
+- Owner check (`SessionAccessError`, map to 404), per-conversation lock, lazy
+  cleanup per turn plus periodic sweep via `SessionStore.lifecycle()` (run in
+  FastAPI lifespan; wipes sessions on shutdown).
+- `clear()` ends one conversation, `clear_employee()` ends all of an employee's
+  sessions (logout), `clear_all()` wipes everything. A session closed mid-turn
+  does not append history.
+- History is bounded by `SESSION_MAX_MESSAGES` (default 12),
+  `SESSION_MAX_MESSAGE_CHARS` (default 1000), `SESSION_TTL_SECONDS` (default
+  1800), `SESSION_MAX_SESSIONS` (default 1000), and
+  `SESSION_CLEANUP_INTERVAL_SECONDS` (default 60); see `.env.example`.
+- Failed, blocked, and `REJECT` turns are not remembered. Role changes reset the
+  session. Context is never trusted for identity, authorization, or evidence.
+
+Live-tested with real Gemini/MCP/PostgreSQL: multi-turn continuation, TTL expiry
+and sweep, lifecycle wipe on exit, and mid-turn logout via `clear_employee()`.
+
 ## Tests
 
 ```powershell
@@ -203,7 +232,11 @@ base URLs, temperature, and timeout are configurable via `.env`; see
 
 # RAG threshold tests only
 .\backend\venv\Scripts\python.exe -m pytest backend\tests\rag\test_threshold.py
+.\backend\venv\Scripts\python.exe -m pytest backend\tests\rag\test_schema.py -q
 python backend\tests\rag\test_metrics.py 5
+
+# Agent Service session context (mocked graph)
+.\backend\venv\Scripts\python.exe -m pytest backend\tests\services\test_session_context.py -q
 
 # Graph routes, branch failures, citations, and malformed output (mocked services)
 .\backend\venv\Scripts\python.exe -m pytest backend\tests\langgraph_agent\test_graph_contracts.py backend\tests\langgraph_agent\test_partial_failures.py -q
@@ -224,4 +257,5 @@ keys. `test_metrics.py` needs live Weaviate/Cohere credentials in `.env`.
 - The evidence gate is cosine-only; one calibration unanswerable (travel visas, 0.3898) passes at 0.35.
 - Live routing eval: 13/14 section-11 cases and 5/5 adversarial. `"Can I take leave next week?"` returns `['RAG', 'MCP']` instead of `CLARIFY`.
 - One stale test (`test_routing_validation.py`) still expects the old `["CLARIFY"]` router-failure fallback instead of `[]`.
-- Agent Service/event emission, FastAPI, guardrails, voice, and frontend are not built yet.
+- Live IT-role retrieval ranking quirks: restricted `IT-102` Triage outranks the `IT Support Policy > Ticket priority` section for a P1 response-time query; `How often are laptops replaced?` drops `Hardware Policy > Hardware replacement` from the IT top 3; `How do I raise an IT support ticket?` ranks the exact section second.
+- Agent Service event emission, request timeout, and FastAPI wiring are not built yet; guardrails, voice, and frontend are also not built yet.

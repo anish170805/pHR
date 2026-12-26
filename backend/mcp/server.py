@@ -11,6 +11,8 @@ import uuid
 from datetime import date
 
 from mcp.server.fastmcp import Context, FastMCP
+from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 import queries  # loads .env
 
@@ -62,7 +64,11 @@ def _run(tool: str, ctx: Context, roles: set[str] | None, work) -> dict:
         code = exc.code
     except Exception as exc:  # never return SQL or connection details
         log.error("%s failed: %s", tool, type(exc).__name__)
-        code = "UPSTREAM_ERROR"
+        # Only UPSTREAM_ERROR is retried: connection/database outages.
+        transient = isinstance(
+            exc, (OperationalError, PoolTimeoutError, ConnectionError)
+        ) or (isinstance(exc, DBAPIError) and exc.connection_invalidated)
+        code = "UPSTREAM_ERROR" if transient else "INTERNAL_ERROR"
     return {"tool": tool, "ok": False, "data": None, "error_code": code}
 
 

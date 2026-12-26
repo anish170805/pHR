@@ -9,7 +9,8 @@ from langchain_core.documents import Document as LangChainDocument
 
 from ..models.schema import Citation, RetrievalResult, RetrievedChunk
 from ..models.states import AgentState
-from rag.retrieval import RetrievalAuthorizationError, RetrievalError, retrieve_documents
+from rag.errors import is_transient
+from rag.retrieval import RetrievalAuthorizationError, retrieve_documents
 
 logger = logging.getLogger(__name__)
 
@@ -120,12 +121,11 @@ def rag_retrieval_node(
     except RetrievalAuthorizationError:
         logger.warning("RAG retrieval denied for role %r.", state.get("role"))
         return {"retrieved_chunks": [], "rag_error": "FORBIDDEN"}
-    except RetrievalError as exc:
-        logger.warning("RAG retrieval failed: %s", type(exc).__name__)
-        return {"retrieved_chunks": [], "rag_error": "RETRIEVAL_FAILED"}
-    except Exception as exc:  # noqa: BLE001 - normalize unexpected retrieval failures
-        logger.warning("RAG retrieval failed unexpectedly: %s", type(exc).__name__)
-        return {"retrieved_chunks": [], "rag_error": "RETRIEVAL_FAILED"}
+    except Exception as exc:  # noqa: BLE001 - classify for the retry policy
+        # Only RETRIEVAL_FAILED (transient) is retried by the graph node.
+        code = "RETRIEVAL_FAILED" if is_transient(exc) else "RETRIEVAL_ERROR"
+        logger.warning("RAG retrieval failed: %s (%s)", type(exc).__name__, code)
+        return {"retrieved_chunks": [], "rag_error": code}
 
     if not documents:
         return {"retrieved_chunks": [], "rag_error": None}
