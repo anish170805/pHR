@@ -35,6 +35,7 @@ class AgentState(TypedDict):
     # Response generation
     response: str
     citations: list[dict]
+    citation_ids: list[int]
     partial: bool
     failed_sources: list[Literal["RAG", "MCP"]]
     response_error: str | None

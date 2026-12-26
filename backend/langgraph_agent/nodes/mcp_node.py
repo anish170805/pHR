@@ -26,7 +26,6 @@ from ..models.states import AgentState
 
 logger = logging.getLogger(__name__)
 CONTEXT_MESSAGES = 6
-LOOKUP_ROLES = {"HR", "Admin"}
 _EMPLOYEE_ID_RE = re.compile(r"[A-Z0-9_-]{1,20}")
 
 # Allowlist: tool name -> arguments the model may supply.
@@ -36,6 +35,14 @@ TOOL_ARGS: dict[str, tuple[str, ...]] = {
     "get_my_leave_history": ("limit",),
     "get_my_leave_request_status": ("request_id",),
     "get_employee_leave_balance": ("target_employee_id", "leave_type", "year"),
+}
+
+TOOL_PERMISSIONS: dict[str, str] = {
+    "get_my_profile": "read_own_profile",
+    "get_my_leave_balance": "read_own_leave",
+    "get_my_leave_history": "read_own_leave",
+    "get_my_leave_request_status": "read_own_leave",
+    "get_employee_leave_balance": "read_employee_leave",
 }
 
 
@@ -144,7 +151,8 @@ async def mcp_execution(state: AgentState, *, llm: Any = None, call: Any = None)
         return _update(None, None, "INVALID_ARGUMENT")
 
     tool_call = {"tool": tool, "args": args}
-    if tool == "get_employee_leave_balance" and state["role"] not in LOOKUP_ROLES:
+    required_permission = TOOL_PERMISSIONS[tool]
+    if required_permission not in state.get("permissions", []):
         return _update(tool_call, None, "FORBIDDEN")
 
     try:

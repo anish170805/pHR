@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -18,7 +19,7 @@ from utils.llm_errors import (
     invoke_llm,
 )
 from ..prompts import ANSWER_SYSTEM_PROMPT, ROUTER_USER_TEMPLATE
-from ..node_logics.rag import build_retrieval_result
+from ..models.schema import Citation
 from ..models.states import AgentState
 
 
@@ -131,6 +132,7 @@ def generate_response(state: AgentState, *, llms: Any = None) -> dict:
             if both_requested
             else " ".join(notes) or UNAVAILABLE_MESSAGE,
             "citations": [],
+            "citation_ids": [],
             "partial": False,
             "failed_sources": failed_sources,
             "response_error": None,
@@ -141,16 +143,54 @@ def generate_response(state: AgentState, *, llms: Any = None) -> dict:
         return {
             "response": UNAVAILABLE_MESSAGE,
             "citations": [],
+            "citation_ids": [],
             "partial": False,
             "failed_sources": failed_sources,
             "response_error": "GENERATION_FAILED",
         }
 
-    used = [chunks[i - 1] for i in result.used_sources if 1 <= i <= len(chunks)]
-    citations = build_retrieval_result(used).citations
+    used_source_ids = result.used_sources
+    if (
+        len(set(used_source_ids)) != len(used_source_ids)
+        or any(source_id < 1 or source_id > len(chunks) for source_id in used_source_ids)
+    ):
+        return {
+            "response": UNAVAILABLE_MESSAGE,
+            "citations": [],
+            "citation_ids": [],
+            "partial": False,
+            "failed_sources": failed_sources,
+            "response_error": "INVALID_CITATION_REFERENCES",
+        }
+
+    answer = " ".join([result.answer, *notes])
+    answer_source_ids = {
+        int(match) for match in re.findall(r"\[(\d+)\]", answer)
+    }
+    if answer_source_ids != set(used_source_ids):
+        return {
+            "response": UNAVAILABLE_MESSAGE,
+            "citations": [],
+            "citation_ids": [],
+            "partial": False,
+            "failed_sources": failed_sources,
+            "response_error": "INVALID_CITATION_REFERENCES",
+        }
+
+    used = [chunks[source_id - 1] for source_id in used_source_ids]
+    citations = [
+        Citation(
+            document_title=chunk["document_title"],
+            document_id=chunk["document_id"],
+            section_path=chunk["section_path"],
+            version=chunk["version"],
+        )
+        for chunk in used
+    ]
     return {
-        "response": " ".join([result.answer, *notes]),
+        "response": answer,
         "citations": [c.model_dump() for c in citations],
+        "citation_ids": used_source_ids,
         "partial": len(routes) == 2 and len(failed_sources) == 1,
         "failed_sources": failed_sources,
         "response_error": None,

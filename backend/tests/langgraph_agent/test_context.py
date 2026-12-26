@@ -38,7 +38,6 @@ def test_build_agent_context_and_initial_state() -> None:
     context = build_agent_context(
         employee_id="E102",
         role="employee",
-        permissions=["read_own_leave"],
         conversation_id="conv_1",
         channel="text",
     )
@@ -53,7 +52,12 @@ def test_build_agent_context_and_initial_state() -> None:
     assert state["employee_id"] == "E102"
     assert "user_id" not in state
     assert state["role"] == "Employee"
-    assert state["permissions"] == ["read_own_leave"]
+    assert state["permissions"] == [
+        "read_general_hr_policies",
+        "read_general_it_policies",
+        "read_own_leave",
+        "read_own_profile",
+    ]
     assert state["routes"] == []
     assert state["routing_reason"] == ""
     assert state["retrieved_chunks"] == []
@@ -75,13 +79,13 @@ def test_build_initial_state_copies_mutable_inputs() -> None:
     context = build_agent_context(
         employee_id="E105",
         role="hr",
-        permissions=["read_own_leave", "read_other_leave"],
         conversation_id="conv_2",
         channel="voice",
     )
     history = [{"role": "user", "content": "hello"}]
     state = build_initial_state(context, "check E103 leave", history)
     history[0]["content"] = "changed"
-    context.permissions.append("extra")
+    context.permissions[:] = ["invented_permission"]
     assert state["conversation_context"] == [{"role": "user", "content": "hello"}]
-    assert state["permissions"] == ["read_own_leave", "read_other_leave"]
+    assert "invented_permission" not in state["permissions"]
+    assert "read_employee_leave" in state["permissions"]

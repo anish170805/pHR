@@ -36,7 +36,6 @@ def _context(conversation_id: str):
     return build_agent_context(
         employee_id="E101",
         role="employee",
-        permissions=[],
         conversation_id=conversation_id,
         channel="text",
     )

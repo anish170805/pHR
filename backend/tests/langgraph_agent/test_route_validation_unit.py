@@ -12,7 +12,7 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent.schema import (  # noqa: E402
+from langgraph_agent.models.schema import (  # noqa: E402
     InvalidRouteCombinationError,
     RouteDecision,
     validate_route_combination,

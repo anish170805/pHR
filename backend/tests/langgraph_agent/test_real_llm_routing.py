@@ -26,14 +26,14 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent import routing  # noqa: E402
-from langgraph_agent.llm_errors import (  # noqa: E402
+from langgraph_agent.node_logics import routing  # noqa: E402
+from utils.llm_errors import (  # noqa: E402
     FailureKind,
     LLMCallError,
     classify_llm_error,
     invoke_llm,
 )
-from langgraph_agent.schema import RouteDecision  # noqa: E402
+from langgraph_agent.models.schema import RouteDecision  # noqa: E402
 
 
 def _chat_completion(content: str) -> dict[str, Any]:
@@ -339,7 +339,7 @@ def test_real_chatgroq_logs_never_contain_exception_message_text(
     stub_groq.enqueue_error(429, secret)
     model = routing.get_router_llm()
 
-    caplog.set_level(logging.WARNING, logger="langgraph_agent.llm_errors")
+    caplog.set_level(logging.WARNING, logger="utils.llm_errors")
     with pytest.raises(LLMCallError) as exc_info:
         invoke_llm(model, [HumanMessage("hi")], attempts=1, label="Router")
 

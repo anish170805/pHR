@@ -10,7 +10,7 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent.mcp_execution import (  # noqa: E402
+from langgraph_agent.node_logics.mcp_execution import (  # noqa: E402
     _load_default_caller,
     execute_mcp_tool,
 )

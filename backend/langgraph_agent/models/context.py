@@ -3,14 +3,16 @@
 The database and MCP server store roles lowercase (``employee``, ``hr``,
 ``it``, ``admin``) while the RAG layer, retrieved chunks, and Pydantic
 contracts use canonical title-case roles (``Employee``, ``HR``, ``IT``,
-``Admin``). This module is the single place where that conversion happens:
-callers normalize the DB role once while building the trusted context, and
-nodes consume the canonical role without re-normalizing.
+``Admin``). Canonical roles and permission grants come from the central
+application auth mapping; this module builds graph state without accepting
+caller-supplied permissions.
 """
 
 from __future__ import annotations
 
-from typing import Iterable
+from typing import cast
+
+from app.auth.permissions import canonical_role, permissions_for_role
 
 try:  # Support both package imports and direct script execution.
     from .schema import AgentContext, Channel
@@ -18,14 +20,6 @@ try:  # Support both package imports and direct script execution.
 except ImportError:  # pragma: no cover - exercised when running as a script
     from schema import AgentContext, Channel  # type: ignore[no-redef]
     from states import AgentState, Role  # type: ignore[no-redef]
-
-
-_ROLE_ALIASES: dict[str, Role] = {
-    "employee": "Employee",
-    "hr": "HR",
-    "it": "IT",
-    "admin": "Admin",
-}
 
 
 class ContextError(ValueError):
@@ -40,13 +34,13 @@ def normalize_role(role: str) -> Role:
     """
     if not isinstance(role, str) or not role.strip():
         raise ContextError("A non-empty role is required.")
-    canonical = _ROLE_ALIASES.get(role.strip().lower())
+    canonical = canonical_role(role)
     if canonical is None:
         raise ContextError(
             f"Unrecognized role {role!r}; expected one of "
             "employee, hr, it, admin."
         )
-    return canonical
+    return cast(Role, canonical)
 
 
 def _require_text(value: str, field_name: str) -> str:
@@ -55,26 +49,10 @@ def _require_text(value: str, field_name: str) -> str:
     return value.strip()
 
 
-def _normalize_permissions(permissions: Iterable[str] | None) -> list[str]:
-    if permissions is None:
-        return []
-    if isinstance(permissions, str):
-        raise ContextError("permissions must be an iterable of strings, not a string.")
-    normalized: list[str] = []
-    for permission in permissions:
-        if not isinstance(permission, str):
-            raise ContextError("Every permission must be a string.")
-        value = permission.strip()
-        if value and value not in normalized:
-            normalized.append(value)
-    return normalized
-
-
 def build_agent_context(
     *,
     employee_id: str,
     role: str,
-    permissions: Iterable[str] | None,
     conversation_id: str,
     channel: Channel,
 ) -> AgentContext:
@@ -83,10 +61,11 @@ def build_agent_context(
     ``role`` may be the raw lowercase DB value; it is normalized here exactly
     once. Never pass roles or identities derived from the user message or LLM.
     """
+    canonical = normalize_role(role)
     return AgentContext(
         employee_id=_require_text(employee_id, "employee_id"),
-        role=normalize_role(role),
-        permissions=_normalize_permissions(permissions),
+        role=canonical,
+        permissions=list(permissions_for_role(canonical)),
         conversation_id=_require_text(conversation_id, "conversation_id"),
         channel=channel,
     )
@@ -103,6 +82,7 @@ def build_initial_state(
     if conversation_context is not None and not isinstance(conversation_context, list):
         raise ContextError("conversation_context must be a list of dictionaries.")
 
+    trusted_role = normalize_role(context.role)
     return {
         "user_message": user_message,
         "conversation_id": context.conversation_id,
@@ -111,8 +91,8 @@ def build_initial_state(
             for item in (conversation_context or [])
         ],
         "employee_id": context.employee_id,
-        "role": normalize_role(context.role),
-        "permissions": list(context.permissions),
+        "role": trusted_role,
+        "permissions": list(permissions_for_role(trusted_role)),
         "routes": [],
         "routing_reason": "",
         "retrieved_chunks": [],
@@ -122,6 +102,7 @@ def build_initial_state(
         "mcp_error": None,
         "response": "",
         "citations": [],
+        "citation_ids": [],
         "partial": False,
         "failed_sources": [],
         "response_error": None,

@@ -4,7 +4,7 @@ import os, sys
 os.chdir(r'D:\pHR\backend')
 sys.path.insert(0, '.')
 
-from langgraph_agent.context import build_agent_context, build_initial_state
+from langgraph_agent.models.context import build_agent_context, build_initial_state
 from langgraph_agent.nodes.rag_node import rag_retrieval
 
 async def test_rag_query(message, employee_id="E101", role="employee"):
@@ -17,7 +17,6 @@ async def test_rag_query(message, employee_id="E101", role="employee"):
     ctx = build_agent_context(
         employee_id=employee_id,
         role=role,
-        permissions=[],
         conversation_id="inspect-rag",
         channel="text",
     )

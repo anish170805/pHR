@@ -7,7 +7,7 @@ from langgraph_agent.nodes.rag_node import rag_retrieval
 
 def make_state(message, history=None, employee_id="E102", role="employee"):
     ctx = build_agent_context(
-        employee_id=employee_id, role=role, permissions=[],
+        employee_id=employee_id, role=role,
         conversation_id="test", channel="text",
     )
     return build_initial_state(ctx, message, history)

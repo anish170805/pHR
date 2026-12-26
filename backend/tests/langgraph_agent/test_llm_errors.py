@@ -12,7 +12,7 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent.llm_errors import (  # noqa: E402
+from utils.llm_errors import (  # noqa: E402
     FailureKind,
     LLMCallError,
     classify_llm_error,
@@ -77,7 +77,7 @@ def test_logs_never_contain_exception_message_text(caplog) -> None:
         def invoke(self, messages):
             raise error
 
-    caplog.set_level(logging.WARNING, logger="langgraph_agent.llm_errors")
+    caplog.set_level(logging.WARNING, logger="utils.llm_errors")
     with pytest.raises(LLMCallError) as exc_info:
         invoke_llm(_FailingLLM(), [], attempts=2, label="Router")
 
@@ -95,7 +95,7 @@ def test_logs_never_contain_value_error_message_text(caplog) -> None:
         def invoke(self, messages_arg):
             raise next(messages)
 
-    caplog.set_level(logging.WARNING, logger="langgraph_agent.llm_errors")
+    caplog.set_level(logging.WARNING, logger="utils.llm_errors")
     with pytest.raises(LLMCallError):
         invoke_llm(_FailingLLM(), [], attempts=2, label="Router")
 

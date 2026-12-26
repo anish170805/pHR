@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from ..models.states import AgentState
 from .fixed_response import UNAVAILABLE_MESSAGE
@@ -33,6 +34,7 @@ def _citation_key(item: dict) -> tuple:
 def _find_errors(state: AgentState) -> list[str]:
     response = state.get("response") or ""
     citations = state.get("citations") or []
+    citation_ids = state.get("citation_ids") or []
     errors = []
 
     if not response.strip():
@@ -47,6 +49,22 @@ def _find_errors(state: AgentState) -> list[str]:
     allowed = {_citation_key(chunk) for chunk in chunks}
     if any(_citation_key(citation) not in allowed for citation in citations):
         errors.append("UNKNOWN_CITATION")
+    answer_source_ids = {
+        int(match) for match in re.findall(r"\[(\d+)\]", response)
+    }
+    if (
+        len(citation_ids) != len(citations)
+        or len(set(citation_ids)) != len(citation_ids)
+        or answer_source_ids != set(citation_ids)
+    ):
+        errors.append("INVALID_CITATION_REFERENCES")
+    elif any(
+        source_id < 1
+        or source_id > len(chunks)
+        or _citation_key(citation) != _citation_key(chunks[source_id - 1])
+        for source_id, citation in zip(citation_ids, citations)
+    ):
+        errors.append("CITATION_SOURCE_MISMATCH")
     return errors
 
 
@@ -89,6 +107,7 @@ def validate_output(state: AgentState) -> dict:
     return {
         "response": UNAVAILABLE_MESSAGE,
         "citations": [],
+        "citation_ids": [],
         "partial": False,
         "response_error": "VALIDATION_FAILED",
         "execution_status": "BLOCKED",

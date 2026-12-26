@@ -16,7 +16,7 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent import routing  # noqa: E402
+from langgraph_agent.node_logics import routing  # noqa: E402
 
 SECTION_11_CASES: list[tuple[str, str, set[tuple[str, ...]]]] = [
     (

@@ -132,6 +132,12 @@ class AgentResponse(BaseModel):
 
     answer: str
     citations: list[Citation] = Field(default_factory=list)
+    citation_ids: list[int] = Field(default_factory=list, exclude=True, repr=False)
+    trusted_retrieved_citations: list[Citation] = Field(
+        default_factory=list,
+        exclude=True,
+        repr=False,
+    )
     partial: bool = False
     failed_sources: list[FailedSource] = Field(default_factory=list)
     metadata: ExecutionMetadata = Field(default_factory=ExecutionMetadata)

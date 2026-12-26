@@ -12,7 +12,7 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent.context import build_agent_context, build_initial_state  # noqa: E402
+from langgraph_agent.models.context import build_agent_context, build_initial_state  # noqa: E402
 from langgraph_agent.nodes.mcp_node import mcp_execution  # noqa: E402
 
 RID = "3f2b8c1e-9d4a-4c7b-8a1f-2e6d5b9c0a11"
@@ -32,7 +32,7 @@ class FakeLLM:
 
 def run(message, *outputs, role="employee", history=None):
     ctx = build_agent_context(
-        employee_id="E102", role=role, permissions=[],
+        employee_id="E102", role=role,
         conversation_id="test", channel="text",
     )
     executed = []
@@ -109,6 +109,16 @@ def test_employee_cannot_look_up_others() -> None:
     out, executed, _ = run(
         "Show E103's balance",
         {"tool": "get_employee_leave_balance", "target_employee_id": "E103"},
+    )
+    assert out["mcp_error"] == "FORBIDDEN"
+    assert executed == []
+
+
+def test_it_cannot_use_leave_tools_not_supported_for_its_role() -> None:
+    out, executed, _ = run(
+        "How much casual leave do I have?",
+        {"tool": "get_my_leave_balance", "leave_type": "casual"},
+        role="it",
     )
     assert out["mcp_error"] == "FORBIDDEN"
     assert executed == []

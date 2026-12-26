@@ -48,7 +48,6 @@ def _state(message: str, **updates) -> dict:
     context = build_agent_context(
         employee_id="E101",
         role="employee",
-        permissions=[],
         conversation_id="contract-test",
         channel="text",
     )

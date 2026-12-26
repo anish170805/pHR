@@ -14,7 +14,9 @@ HR/IT helpdesk assistant (in development). Policy questions are answered with RA
 | LangGraph agent: router, RAG/MCP nodes, fixed replies, bounded retries | Implemented (routing eval 13/14 section-11, 5/5 adversarial) |
 | LangGraph graph routing, parallel RAG+MCP, response and partial failures | Implemented; 33 focused tests pass |
 | LangGraph Agent Service and session context | Session context implemented and live-tested (10 focused tests pass); event emission not started |
-| FastAPI + JWT, guardrails, voice, frontend | Not started |
+| FastAPI auth + authorization | Login/logout/me, JWT sessions, CSRF, login rate limiting/lockout and centralized RBAC implemented; 43 auth tests pass (AUTH-27–AUTH-35 acceptance, CSRF, rate limiting) and synthetic-account HTTP integration passed |
+| Shared backend security pipeline | Implemented and tested (input validation, NeMo injection rail, structured PII redaction, chat rate limit, deterministic output checks) |
+| Chat/voice API routes, frontend | Not started; no public `/chat` route exists yet |
 
 ## Architecture
 
@@ -31,20 +33,24 @@ graph returns a controlled failure. Output validation checks citation integrity
 and reports `SUCCESS`, `PARTIAL`, or `FAILED`. `run_agent()` in
 `backend/services/agent_service.py` is the single text/voice turn entry point:
 it adds bounded in-memory per-conversation history through `SessionStore` and
-maps graph state to `AgentResponse`. Event emission and the FastAPI wiring are
-not implemented yet.
+maps graph state to `AgentResponse`. Event emission and FastAPI chat/voice wiring
+are not implemented yet. The authentication app is in `backend/app/`.
 
 ## Layout
 
 ```
 backend/
+  app/                 FastAPI entrypoint, config, auth, and shared security pipeline
   db/connection.py     SQLAlchemy engine (DATABASE_URL)
+  db/migrations/       additive auth session and credential timestamp migrations
   rag/                 load, chunk, embed, retrieve, evaluate
   mcp/                 server.py, queries.py, client.py
   mcp/scripts/         init_db.py, seed_db.py, verify_db.py
   langgraph_agent/     graph.py, models/, node_logics/, nodes/ (router, branch, response, validation)
   services/            agent_service.py (run_agent), session_store.py (bounded in-memory session context)
   scripts/             test_graph.py, try_graph.py graph CLI checks
+  tests/auth/          AUTH-27–AUTH-35 acceptance, CSRF, rate-limit, lockout, RBAC, MCP authorization tests
+  tests/security/      input validation, NeMo rail, PII, rate-limit, output, and pipeline tests
   tests/rag/           RAG tests (incl. offline schema check)
   tests/langgraph_agent/  route, partial-failure, citation, output and node tests
   tests/services/      session context tests
@@ -123,6 +129,28 @@ psql -U phr_app -d phr_db -h localhost -f data\database\rls.sql
 ```
 
 If `psql` is not on PATH, use `& "C:\Program Files\PostgreSQL\<version>\bin\psql.exe"`.
+
+## Authentication and authorization
+
+Implemented in `backend/app/auth/` and wired through `backend/app/main.py`:
+
+- Endpoints: `GET /auth/csrf`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`.
+- Argon2id password hashes; short-lived HS256 JWT in an HttpOnly cookie with issuer,
+  audience, expiry and session-id validation against server-side `auth_sessions`.
+- Login failures return a generic `401`; disabled accounts and locked accounts are
+  rejected. Five failed passwords lock the account for 15 minutes (configurable).
+- Per-IP login limit: 5 attempts/minute (configurable), returning `429` with `Retry-After`.
+- CSRF: login and logout require exact configured `Origin` and matching `X-CSRF-Token`;
+  login CSRF is bound to the pre-login flow and rotated to the JWT session on success.
+  Cookie-authenticated state-changing routes use `get_current_user_for_state_change`
+  (authentication + Origin + session-bound CSRF).
+- Logout revokes the server-side session and clears both cookies; replayed tokens fail.
+- Roles: Employee, HR, IT, Admin permissions are centralized in `app/auth/permissions.py`.
+  Role is always read from PostgreSQL for each authenticated request. Privileged endpoints
+  and unauthorized cross-employee records return `403`; non-owned/nonexistent conversations
+  return `404`.
+- `.env` settings (`JWT_SECRET`, `CSRF_SECRET`, cookie names/flags, JWT TTL, lockout and
+  login rate limit) are documented in `.env.example`.
 
 ## RAG
 
@@ -227,6 +255,9 @@ and sweep, lifecycle wipe on exit, and mid-turn logout via `clear_employee()`.
 ## Tests
 
 ```powershell
+# Auth acceptance (AUTH-27–AUTH-35, CSRF, rate limiting, RBAC)
+.\backend\venv\Scripts\python.exe -m pytest backend\tests\auth -q
+
 # Full backend suite (some tests call live Groq/Cohere/Weaviate)
 .\backend\venv\Scripts\python.exe -m pytest backend\tests
 
@@ -237,6 +268,9 @@ python backend\tests\rag\test_metrics.py 5
 
 # Agent Service session context (mocked graph)
 .\backend\venv\Scripts\python.exe -m pytest backend\tests\services\test_session_context.py -q
+
+# Shared security pipeline, auth, graph contracts, and session context
+.\backend\venv\Scripts\python.exe -m pytest backend\tests\security backend\tests\auth backend\tests\langgraph_agent\test_context.py backend\tests\langgraph_agent\test_mcp_selection.py backend\tests\langgraph_agent\test_graph_contracts.py backend\tests\langgraph_agent\test_partial_failures.py backend\tests\services\test_session_context.py -q
 
 # Graph routes, branch failures, citations, and malformed output (mocked services)
 .\backend\venv\Scripts\python.exe -m pytest backend\tests\langgraph_agent\test_graph_contracts.py backend\tests\langgraph_agent\test_partial_failures.py -q
@@ -251,11 +285,10 @@ keys. `test_metrics.py` needs live Weaviate/Cohere credentials in `.env`.
 
 ## Known gaps
 
-- IT/Admin permissions are still provisional.
+- The approved role matrix is implemented centrally. IT asset permissions remain unavailable because the MCP server has no asset operations; HR-103 retains its document-level HR/IT/Admin RAG exception.
 - No live MCP/database integration tests; graph authorization behavior is covered with mocked MCP calls.
 - MRR and nDCG are not implemented.
 - The evidence gate is cosine-only; one calibration unanswerable (travel visas, 0.3898) passes at 0.35.
 - Live routing eval: 13/14 section-11 cases and 5/5 adversarial. `"Can I take leave next week?"` returns `['RAG', 'MCP']` instead of `CLARIFY`.
-- One stale test (`test_routing_validation.py`) still expects the old `["CLARIFY"]` router-failure fallback instead of `[]`.
 - Live IT-role retrieval ranking quirks: restricted `IT-102` Triage outranks the `IT Support Policy > Ticket priority` section for a P1 response-time query; `How often are laptops replaced?` drops `Hardware Policy > Hardware replacement` from the IT top 3; `How do I raise an IT support ticket?` ranks the exact section second.
-- Agent Service event emission, request timeout, and FastAPI wiring are not built yet; guardrails, voice, and frontend are also not built yet.
+- The shared Agent Service security pipeline is implemented, but no public FastAPI `/chat` route or voice route exists yet. Chat rate limiting is process-local; voice-session/history route limits, shared multi-worker rate storage, concurrency limits, request timeouts, Agent Service event emission, voice, and frontend remain pending. PII detection currently covers email, phone, SSN, and Luhn-valid payment-card patterns; it does not identify names or arbitrary contextual PII. NeMo injection tests use the real NeMo rail with a deterministic fake model; a live provider-backed injection evaluation has not been run. Auth acceptance tests (`backend/tests/auth`, 43 passed) cover AUTH-27–AUTH-35, CSRF and login rate limiting with mocked/in-memory persistence; live login/logout/revocation and inactive-account checks passed. Account-lockout threshold tests use a mocked transaction to avoid locking a live synthetic account. The complete backend test suite has not been run.

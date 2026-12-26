@@ -24,7 +24,6 @@ def _context(query: str):
         build_agent_context(
             employee_id="TEST",
             role="employee",
-            permissions=[],
             conversation_id=f"graph-check-{query}",
             channel="text",
         ),

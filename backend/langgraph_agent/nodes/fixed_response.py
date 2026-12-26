@@ -28,7 +28,7 @@ def fixed_response(state: AgentState) -> dict:
         message = CLARIFY_MESSAGE
     else:
         raise ValueError("fixed_response received a functional route.")
-    return {"response": message, "citations": []}
+    return {"response": message, "citations": [], "citation_ids": []}
 
 
 __all__ = [

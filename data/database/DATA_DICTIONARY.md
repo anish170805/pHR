@@ -27,6 +27,7 @@ Synthetic data only. Follows `context/schema.md`. Run `schema.sql`, then `seed.s
 | is_active | BOOLEAN | E118 false |
 | failed_attempts | INT | >= 0 |
 | locked_until | TIMESTAMP | nullable |
+| created_at | TIMESTAMP | defaults to database time; existing rows use migration time |
 | updated_at | TIMESTAMP | app sets on change |
 
 ## leave_balances

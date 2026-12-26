@@ -19,7 +19,6 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from argon2 import PasswordHasher, Type
 from sqlalchemy import MetaData, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection
@@ -28,6 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from db.connection import (
     DATABASE_DIR, TABLES, DatabaseError, check_connection, describe_error, get_engine,
 )
+from app.auth.password import hash_password
 
 SEED_FILE = DATABASE_DIR / "seed_data.json"
 PLACEHOLDER = "PLACEHOLDER_REPLACE_AT_SEED"
@@ -102,10 +102,9 @@ def _hash_missing(conn: Connection, table: Any, rows: Rows) -> Rows:
     password = os.getenv("SEED_USER_PASSWORD", "")
     if len(password) < 12:
         raise DatabaseError("Set SEED_USER_PASSWORD (12+ characters) for the test accounts.")
-    hasher = PasswordHasher(type=Type.ID)
     for row in missing:
         if row["password_hash"] == PLACEHOLDER:
-            row["password_hash"] = hasher.hash(password)
+            row["password_hash"] = hash_password(password)
     return missing
 
 

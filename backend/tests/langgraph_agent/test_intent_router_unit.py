@@ -12,8 +12,8 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent import routing  # noqa: E402
-from langgraph_agent.schema import RouteDecision  # noqa: E402
+from langgraph_agent.node_logics import routing  # noqa: E402
+from langgraph_agent.models.schema import RouteDecision  # noqa: E402
 
 
 class _HTTPError(Exception):
@@ -93,6 +93,7 @@ def test_bad_output_twice_returns_empty_routes_validation_reason(monkeypatch) ->
         [
             {"routes": ["MCP", "CLARIFY"], "reason": "bad one"},
             {"routes": ["RAG", "MCP", "REJECT"], "reason": "bad two"},
+            {"routes": ["REJECT", "CLARIFY"], "reason": "bad three"},
         ]
     )
     _patch(monkeypatch, structured)
@@ -104,7 +105,7 @@ def test_bad_output_twice_returns_empty_routes_validation_reason(monkeypatch) ->
         "routing_reason": routing.CONTROLLED_FAILURE_REASON,
     }
     assert "validation" in result["routing_reason"].lower()
-    assert structured.call_count == 2
+    assert structured.call_count == 3
 
 
 @pytest.mark.parametrize(
@@ -115,8 +116,8 @@ def test_bad_output_twice_returns_empty_routes_validation_reason(monkeypatch) ->
         _HTTPError(500),
     ],
 )
-def test_transient_or_server_error_unavailable_one_call(monkeypatch, error) -> None:
-    structured = _FakeStructuredLLM([error])
+def test_transient_or_server_error_unavailable_after_retries(monkeypatch, error) -> None:
+    structured = _FakeStructuredLLM([error, error, error])
     _patch(monkeypatch, structured)
 
     result = routing.intent_router(_state())
@@ -125,7 +126,7 @@ def test_transient_or_server_error_unavailable_one_call(monkeypatch, error) -> N
         "routes": [],
         "routing_reason": routing.UNAVAILABLE_REASON,
     }
-    assert structured.call_count == 1
+    assert structured.call_count == 3
 
 
 @pytest.mark.parametrize("status", [401, 403, 404])

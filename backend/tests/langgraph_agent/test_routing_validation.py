@@ -12,8 +12,8 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent import routing  # noqa: E402
-from langgraph_agent.schema import (  # noqa: E402
+from langgraph_agent.node_logics import routing  # noqa: E402
+from langgraph_agent.models.schema import (  # noqa: E402
     InvalidRouteCombinationError,
     RouteDecision,
     validate_route_combination,
@@ -115,6 +115,7 @@ def test_intent_router_returns_controlled_failure_after_retry(monkeypatch) -> No
         [
             {"routes": ["MCP", "CLARIFY"], "reason": "bad one"},
             {"routes": ["RAG", "MCP", "REJECT"], "reason": "bad two"},
+            {"routes": ["REJECT", "CLARIFY"], "reason": "bad three"},
         ]
     )
     _patch_llm(monkeypatch, structured_llm)
@@ -122,10 +123,10 @@ def test_intent_router_returns_controlled_failure_after_retry(monkeypatch) -> No
     result = routing.intent_router(STATE)
 
     assert result == {
-        "routes": ["CLARIFY"],
+        "routes": [],
         "routing_reason": routing.CONTROLLED_FAILURE_REASON,
     }
-    assert structured_llm.calls == 2
+    assert structured_llm.calls == 3
 
 
 def test_intent_router_retries_after_pydantic_validation_error(monkeypatch) -> None:

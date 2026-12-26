@@ -11,7 +11,7 @@ _BACKEND = Path(__file__).resolve().parents[2]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from langgraph_agent.routing import intent_router  # noqa: E402
+from langgraph_agent.node_logics.routing import intent_router  # noqa: E402
 
 
 @pytest.mark.parametrize(

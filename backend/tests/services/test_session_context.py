@@ -13,6 +13,8 @@ if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
 from langgraph_agent.models.context import build_agent_context  # noqa: E402
+from app.security.agent_errors import AgentUnavailableError  # noqa: E402
+from app.security.rate_limit import SlidingWindowRateLimiter  # noqa: E402
 from services.agent_service import run_agent  # noqa: E402
 from services.session_store import SessionAccessError, SessionStore  # noqa: E402
 
@@ -34,11 +36,15 @@ class _Graph:
         }
 
 
+class _AllowGuard:
+    async def is_injection(self, message: str) -> bool:
+        return False
+
+
 def _ctx(employee_id="E101", conversation_id="c1", role="employee"):
     return build_agent_context(
         employee_id=employee_id,
         role=role,
-        permissions=[],
         conversation_id=conversation_id,
         channel="text",
     )
@@ -52,7 +58,23 @@ def _store(**kwargs) -> SessionStore:
 
 
 def _run(store, graph, message="hi", ctx=None):
-    return asyncio.run(run_agent(message, ctx or _ctx(), store=store, graph=graph))
+    return asyncio.run(
+        run_agent(
+            message,
+            ctx or _ctx(),
+            store=store,
+            graph=graph,
+            injection_guard=_AllowGuard(),
+            rate_limiter=SlidingWindowRateLimiter(limit=1000),
+        )
+    )
+
+
+def _run_kwargs():
+    return {
+        "injection_guard": _AllowGuard(),
+        "rate_limiter": SlidingWindowRateLimiter(limit=1000),
+    }
 
 
 def test_follow_up_sees_bounded_history() -> None:
@@ -74,8 +96,12 @@ def test_follow_up_sees_bounded_history() -> None:
 )
 def test_failed_and_rejected_turns_are_not_remembered(graph) -> None:
     store = _store()
-    _run(store, graph)
-    _run(store, graph)
+    for _ in range(2):
+        if graph.error == "GENERATION_FAILED":
+            with pytest.raises(AgentUnavailableError):
+                _run(store, graph)
+        else:
+            _run(store, graph)
     assert graph.seen[1] == []
 
 
@@ -113,8 +139,8 @@ def test_concurrent_turns_on_one_conversation_run_in_order() -> None:
 
     async def both():
         await asyncio.gather(
-            run_agent("one", _ctx(), store=store, graph=graph),
-            run_agent("two", _ctx(), store=store, graph=graph),
+            run_agent("one", _ctx(), store=store, graph=graph, **_run_kwargs()),
+            run_agent("two", _ctx(), store=store, graph=graph, **_run_kwargs()),
         )
 
     asyncio.run(both())
@@ -127,7 +153,7 @@ def test_clear_employee_ends_only_their_sessions_even_mid_turn() -> None:
 
     async def logout_mid_turn():
         turn = asyncio.create_task(
-            run_agent("one", _ctx(), store=store, graph=graph)
+            run_agent("one", _ctx(), store=store, graph=graph, **_run_kwargs())
         )
         await asyncio.sleep(0)
         store.clear_employee("E101")
@@ -146,11 +172,11 @@ def test_lifecycle_sweeps_idle_sessions_and_wipes_on_exit() -> None:
 
     async def scenario():
         async with store.lifecycle(interval=0.01):
-            await run_agent("one", _ctx(), store=store, graph=graph)
+            await run_agent("one", _ctx(), store=store, graph=graph, **_run_kwargs())
             now[0] = 61.0
             await asyncio.sleep(0.05)
             assert store.cleanup() == 0 and not store._sessions
-            await run_agent("two", _ctx(), store=store, graph=graph)
+            await run_agent("two", _ctx(), store=store, graph=graph, **_run_kwargs())
         assert not store._sessions
 
     asyncio.run(scenario())

@@ -22,6 +22,7 @@ CREATE TABLE user_credentials (
     is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
     failed_attempts INT         NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
     locked_until    TIMESTAMP,
+    created_at      TIMESTAMP   NOT NULL DEFAULT now(),
     updated_at      TIMESTAMP   NOT NULL DEFAULT now()
 );
 
@@ -53,5 +54,19 @@ CREATE TABLE leave_requests (
 
 CREATE INDEX ix_employees_manager ON employees (manager_id);
 CREATE INDEX ix_leave_requests_employee ON leave_requests (employee_id, start_date);
+
+-- Server-side session state for revocable authentication tokens.
+CREATE TABLE auth_sessions (
+    session_id  UUID         PRIMARY KEY,
+    employee_id VARCHAR(10)  NOT NULL REFERENCES employees (employee_id),
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    expires_at  TIMESTAMPTZ  NOT NULL,
+    revoked_at  TIMESTAMPTZ,
+    CHECK (expires_at > created_at)
+);
+
+CREATE INDEX ix_auth_sessions_employee_id ON auth_sessions (employee_id);
+CREATE INDEX ix_auth_sessions_active_expiry
+    ON auth_sessions (expires_at) WHERE revoked_at IS NULL;
 
 COMMIT;
