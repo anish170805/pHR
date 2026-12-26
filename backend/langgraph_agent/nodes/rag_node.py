@@ -3,18 +3,18 @@
 Retrieval, access filtering and result shaping stay in ``..rag``.
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import time
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 
 from utils.config import get_router_llm
 
 from utils.llm_errors import MAX_LLM_ATTEMPTS, LLMCallError, invoke_llm
+from ..events import emit_status
 from ..prompts import QUERY_REWRITE_PROMPT, ROUTER_USER_TEMPLATE
 from ..node_logics.rag import rag_retrieval_node
 from ..models.states import AgentState
@@ -68,8 +68,15 @@ def _search_query(state: AgentState, llm: Any) -> str:
         return message
 
 
-def rag_retrieval(state: AgentState, *, llm: Any = None, retrieve: Any = None) -> dict:
+def rag_retrieval(
+    state: AgentState,
+    *,
+    llm: Any = None,
+    retrieve: Any = None,
+    config: RunnableConfig | None = None,
+) -> dict:
     """Return ``retrieved_chunks`` and ``rag_error`` only."""
+    emit_status("searching_policies", config)
     try:
         search_state = {**state, "user_message": _search_query(state, llm)}
 

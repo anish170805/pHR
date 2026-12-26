@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import UUID
@@ -575,14 +576,13 @@ def test_invalid_conversation_ownership_returns_404_without_calling_agent(
     [
         {"message": "   ", "conversation_id": "conv-invalid"},
         {"message": "Valid question", "conversation_id": "invalid conversation id"},
-        {"message": "Valid question"},
         {
             "message": "Valid question",
             "conversation_id": "conv-invalid",
             "employee_id": "E105",
         },
     ],
-    ids=["blank-message", "bad-conversation-id", "missing-conversation-id", "extra-identity"],
+    ids=["blank-message", "bad-conversation-id", "extra-identity"],
 )
 def test_invalid_message_returns_422_envelope(api, payload) -> None:
     api.graph.install()
@@ -827,3 +827,182 @@ def test_session_store_blocks_cross_employee_conversation_access() -> None:
             ]
 
     asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------------------
+# /chat/stream status events and SSE contract
+# ---------------------------------------------------------------------------
+
+
+def _stream_chat(
+    client: TestClient,
+    message: str = "How many annual leave days do employees get?",
+    conversation_id: str = "conv-stream-1",
+):
+    return client.post(
+        "/chat/stream",
+        headers={
+            "Origin": ORIGIN,
+            "X-CSRF-Token": client.cookies.get("phr_csrf") or "",
+        },
+        json={"message": message, "conversation_id": conversation_id},
+    )
+
+
+def _parse_sse(text: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for block in text.split("\r\n\r\n") if "\r\n" in text else text.split("\n\n"):
+        if not block.strip():
+            continue
+        name = "message"
+        data_lines: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line.split(":", 1)[1].strip())
+        assert data_lines, f"SSE block without data: {block!r}"
+        events.append((name, json.loads("\n".join(data_lines))))
+    return events
+
+
+def test_chat_stream_emits_real_graph_stages_and_final_for_rag(api) -> None:
+    api.graph.install(
+        decisions=[{"routes": ["RAG"], "reason": "policy information need"}],
+        rag_chunks=[_policy_chunk()],
+        answers=[
+            {"answer": "Employees receive 20 days of annual leave [1].", "used_sources": [1]}
+        ],
+    )
+
+    with TestClient(app) as client:
+        assert _login(client).status_code == 200
+        response = _stream_chat(client, conversation_id="conv-stream-rag")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = _parse_sse(response.text)
+    statuses = [data["stage"] for name, data in events if name == "status"]
+    assert statuses == ["understanding", "searching_policies", "generating"]
+    event_names = [name for name, _ in events]
+    assert event_names[-1] == "final"
+    assert "error" not in event_names
+    final = events[-1][1]
+    assert final["conversation_id"] == "conv-stream-rag"
+    assert final["answer"] == "Employees receive 20 days of annual leave [1]."
+    assert final["citations"][0]["document_id"] == "HR-LEAVE-001"
+    assert final["partial"] is False
+
+
+def test_chat_stream_emits_mcp_stage_and_tool_lifecycle_without_arguments(api) -> None:
+    api.graph.install(
+        decisions=[{"routes": ["MCP"], "reason": "employee leave balance"}],
+        tool_selections=[
+            {"tool": "get_my_leave_balance", "leave_type": "earned", "year": 2026}
+        ],
+        mcp_data={
+            "employee_id": "E102",
+            "balances": [{"leave_type": "earned", "remaining": 12}],
+        },
+        answers=[
+            {"answer": "You have 12 earned leave days remaining.", "used_sources": []}
+        ],
+    )
+
+    with TestClient(app) as client:
+        assert _login(client).status_code == 200
+        response = _stream_chat(
+            client,
+            "How many earned leave days do I have left?",
+            "conv-stream-mcp",
+        )
+
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    statuses = [data["stage"] for name, data in events if name == "status"]
+    assert statuses == ["understanding", "checking_records", "generating"]
+    tool_events = [data for name, data in events if name == "tool"]
+    assert tool_events == [
+        {"tool": "get_my_leave_balance", "status": "started"},
+        {"tool": "get_my_leave_balance", "status": "completed"},
+    ]
+    assert all(set(event) == {"tool", "status"} for event in tool_events)
+    assert "2026" not in response.text
+    final = events[-1]
+    assert final[0] == "final"
+    assert final[1]["answer"] == "You have 12 earned leave days remaining."
+    assert final[1]["citations"] == []
+
+
+def test_chat_stream_emits_both_branch_stages_for_combined_route(api) -> None:
+    api.graph.install(
+        decisions=[{"routes": ["RAG", "MCP"], "reason": "policy and record"}],
+        rag_chunks=[_policy_chunk()],
+        tool_selections=[{"tool": "get_my_profile"}],
+        mcp_data={"employee_id": "E102", "full_name": "Rohan Verma"},
+        answers=[
+            {
+                "answer": "Employees receive 20 days [1] and you are Rohan Verma.",
+                "used_sources": [1],
+            }
+        ],
+    )
+
+    with TestClient(app) as client:
+        assert _login(client).status_code == 200
+        response = _stream_chat(
+            client, "Tell me the leave policy and my profile.", "conv-stream-both"
+        )
+
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    statuses = [data["stage"] for name, data in events if name == "status"]
+    assert statuses[0] == "understanding"
+    assert statuses[-1] == "generating"
+    assert set(statuses) == {
+        "understanding",
+        "searching_policies",
+        "checking_records",
+        "generating",
+    }
+    assert len(statuses) == 4
+    assert events[-1][0] == "final"
+
+
+def test_chat_stream_reject_emits_understanding_then_final_only(api) -> None:
+    api.graph.install(
+        decisions=[{"routes": ["REJECT"], "reason": "outside HR and IT scope"}]
+    )
+
+    with TestClient(app) as client:
+        assert _login(client).status_code == 200
+        response = _stream_chat(
+            client, "Recommend a good movie for tonight.", "conv-stream-reject"
+        )
+
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    statuses = [data["stage"] for name, data in events if name == "status"]
+    assert statuses == ["understanding"]
+    assert events[-1][0] == "final"
+    assert events[-1][1]["answer"] == REJECT_MESSAGE
+    assert not any(name == "tool" for name, _ in events)
+
+
+def test_chat_stream_returns_safe_sse_error_for_provider_failure(api) -> None:
+    secret = "provider token=super-secret"
+    api.graph.install(
+        decisions=[{"routes": ["RAG"], "reason": "policy information need"}],
+        router_error=RuntimeError(secret),
+    )
+
+    with TestClient(app) as client:
+        assert _login(client).status_code == 200
+        response = _stream_chat(client, "What is the leave policy?", "conv-stream-fail")
+
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    assert events[-1][0] == "error"
+    assert events[-1][1]["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+    assert secret not in response.text
+    assert not any(name == "final" for name, _ in events)

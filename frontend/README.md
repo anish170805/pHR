@@ -1,4 +1,10 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+This is the pHR employee helpdesk frontend, built with Next.js and React.
+
+Set `PHR_API_URL` in the frontend environment to the FastAPI base URL. It defaults
+to `http://localhost:8000` for local development. Auth requests use the same-origin
+`/api/backend` route proxy so the browser can read the CSRF cookie while the JWT
+remains HttpOnly. Configure the backend `FRONTEND_ORIGIN` to the frontend's exact
+origin (for example, `http://localhost:3000`).
 
 ## Getting Started
 

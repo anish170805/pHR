@@ -1,16 +1,16 @@
 """``generate_response`` graph node: grounded answer with citations."""
 
-from __future__ import annotations
-
 import json
 import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
 from utils.config import get_fallback_llm, get_primary_llm
 
+from ..events import emit_status
 from .fixed_response import UNAVAILABLE_MESSAGE
 from utils.llm_errors import (
     MAX_LLM_ATTEMPTS,
@@ -93,8 +93,14 @@ def _ask_llm(state: AgentState, chunks: list, record: dict | None, llms) -> Gene
     return None
 
 
-def generate_response(state: AgentState, *, llms: Any = None) -> dict:
+def generate_response(
+    state: AgentState,
+    *,
+    llms: Any = None,
+    config: RunnableConfig | None = None,
+) -> dict:
     """Answer from available evidence and disclose unavailable branches."""
+    emit_status("generating", config)
     routes = state["routes"]
     chunks: list[dict] = []
     record: dict | None = None

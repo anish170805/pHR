@@ -4,8 +4,6 @@ The caller's identity always comes from state, never from the model. The MCP
 server authorizes again on its side.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -14,12 +12,15 @@ import uuid
 from datetime import date
 from typing import Any, Literal
 
+from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
 from utils.config import get_router_llm
 
 from utils.llm_errors import LLMCallError, invoke_llm
+from ..events import TOOL_EVENT, aemit_status
 from ..node_logics.mcp_execution import execute_mcp_tool
 from ..prompts import MCP_SYSTEM_PROMPT, ROUTER_USER_TEMPLATE
 from ..models.states import AgentState
@@ -133,8 +134,15 @@ def _update(tool_call: dict | None, data: dict | None, error: str | None) -> dic
     return {"tool_call": tool_call, "mcp_result": data, "mcp_error": error}
 
 
-async def mcp_execution(state: AgentState, *, llm: Any = None, call: Any = None) -> dict:
+async def mcp_execution(
+    state: AgentState,
+    *,
+    llm: Any = None,
+    call: Any = None,
+    config: RunnableConfig | None = None,
+) -> dict:
     """Return ``tool_call``, ``mcp_result`` and ``mcp_error`` only."""
+    await aemit_status("checking_records", config)
     try:
         selection = await asyncio.to_thread(_select_tool, state, llm)
     except (LLMCallError, ValueError):  # ValueError: LLM not configured
@@ -155,11 +163,25 @@ async def mcp_execution(state: AgentState, *, llm: Any = None, call: Any = None)
     if required_permission not in state.get("permissions", []):
         return _update(tool_call, None, "FORBIDDEN")
 
+    if config is not None:
+        await adispatch_custom_event(
+            TOOL_EVENT, {"tool": tool, "status": "started"}, config=config
+        )
     try:
         result = await execute_mcp_tool(state["employee_id"], tool, args, call=call)
     except Exception as exc:  # noqa: BLE001 - preserve completion for graph fan-in
         logger.warning("MCP execution failed unexpectedly: %s", type(exc).__name__)
+        if config is not None:
+            await adispatch_custom_event(
+                TOOL_EVENT, {"tool": tool, "status": "failed"}, config=config
+            )
         return _update(tool_call, None, "UPSTREAM_ERROR")
+    if config is not None:
+        await adispatch_custom_event(
+            TOOL_EVENT,
+            {"tool": tool, "status": "completed" if result.get("ok") else "failed"},
+            config=config,
+        )
     if not result.get("ok"):
         return _update(tool_call, None, result.get("error_code") or "UPSTREAM_ERROR")
     return _update(tool_call, result.get("data"), None)

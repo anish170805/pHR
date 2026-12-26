@@ -16,6 +16,14 @@ class ChatRequest(AgentTurnRequest):
     message length and the conversation ID format.
     """
 
+    # A missing ID starts a new conversation; the API returns the generated ID.
+    conversation_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_-]+$",
+    )
+
 
 class ChatCitation(BaseModel):
     """Public citation with a source ID matching its inline answer reference."""

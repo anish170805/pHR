@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from dotenv import load_dotenv
+from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.security.agent_errors import AgentUnavailableError
 from app.security.output_validation import OutputSecurityError
+from langgraph_agent.events import PUBLIC_STAGES, STATUS_EVENT, TOOL_EVENT
 from langgraph_agent.models.context import build_initial_state
 from langgraph_agent.models.schema import (
     AgentContext,
@@ -19,6 +21,54 @@ from langgraph_agent.models.schema import (
 )
 
 from .session_store import SessionStore
+
+ToolEventHandler = Callable[[str, str], Awaitable[None]]
+StatusEventHandler = Callable[[str], Awaitable[None]]
+_PUBLIC_TOOL_NAMES = frozenset(
+    {
+        "get_my_profile",
+        "get_my_leave_balance",
+        "get_my_leave_history",
+        "get_my_leave_request_status",
+        "get_employee_leave_balance",
+    }
+)
+
+
+class _AgentEventHandler(AsyncCallbackHandler):
+    """Forward only allowlisted progress events, never internal details."""
+
+    def __init__(
+        self,
+        *,
+        on_tool_event: ToolEventHandler | None = None,
+        on_status_event: StatusEventHandler | None = None,
+    ) -> None:
+        self._on_tool_event = on_tool_event
+        self._on_status_event = on_status_event
+
+    async def on_custom_event(
+        self,
+        name: str,
+        data: Any,
+        *,
+        run_id,
+        tags: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        del run_id, tags, metadata, kwargs
+        if not isinstance(data, dict):
+            return
+        if name == TOOL_EVENT and self._on_tool_event is not None:
+            tool = data.get("tool")
+            state = data.get("status")
+            if tool in _PUBLIC_TOOL_NAMES and state in {"started", "completed", "failed"}:
+                await self._on_tool_event(tool, state)
+        elif name == STATUS_EVENT and self._on_status_event is not None:
+            stage = data.get("stage")
+            if stage in PUBLIC_STAGES:
+                await self._on_status_event(stage)
 
 
 @lru_cache(maxsize=1)
@@ -42,6 +92,8 @@ async def _run_agent_core(
     *,
     store: SessionStore | None = None,
     graph: Any = None,
+    on_tool_event: ToolEventHandler | None = None,
+    on_status_event: StatusEventHandler | None = None,
 ) -> AgentResponse:
     """Run one turn with this conversation's history. ``context`` is trusted."""
     if graph is None:
@@ -51,7 +103,20 @@ async def _run_agent_core(
 
     async with store.turn(context) as session:
         state = build_initial_state(context, message, session.history())
-        result = await graph.ainvoke(state)
+        if on_tool_event is not None or on_status_event is not None:
+            result = await graph.ainvoke(
+                state,
+                config={
+                    "callbacks": [
+                        _AgentEventHandler(
+                            on_tool_event=on_tool_event,
+                            on_status_event=on_status_event,
+                        )
+                    ]
+                },
+            )
+        else:
+            result = await graph.ainvoke(state)
         if _should_remember(result):
             session.append(message, result["response"])
 
@@ -98,6 +163,8 @@ async def run_agent(
     graph: Any = None,
     injection_guard: Any = None,
     rate_limiter: Any = None,
+    on_tool_event: ToolEventHandler | None = None,
+    on_status_event: StatusEventHandler | None = None,
 ) -> AgentResponse:
     """Run a text or voice turn through the shared security pipeline."""
     from app.security.pipeline import secure_agent_turn
@@ -108,6 +175,8 @@ async def run_agent(
             trusted_context,
             store=store,
             graph=graph,
+            on_tool_event=on_tool_event,
+            on_status_event=on_status_event,
         )
 
     return await secure_agent_turn(

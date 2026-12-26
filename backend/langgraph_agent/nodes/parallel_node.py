@@ -1,19 +1,21 @@
 """Run the RAG and MCP branches concurrently for combined requests."""
 
-from __future__ import annotations
-
 import asyncio
+
+from langchain_core.runnables import RunnableConfig
 
 from ..models.states import AgentState
 from .mcp_node import mcp_execution
 from .rag_node import rag_retrieval
 
 
-async def rag_and_mcp(state: AgentState) -> dict:
+async def rag_and_mcp(
+    state: AgentState, *, config: RunnableConfig | None = None
+) -> dict:
     """Run independent RAG and MCP work concurrently and merge their updates."""
     rag_update, mcp_update = await asyncio.gather(
-        asyncio.to_thread(rag_retrieval, state),
-        mcp_execution(state),
+        asyncio.to_thread(rag_retrieval, state, config=config),
+        mcp_execution(state, config=config),
     )
     return {**rag_update, **mcp_update}
 

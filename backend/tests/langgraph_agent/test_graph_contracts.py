@@ -164,7 +164,10 @@ def test_invalid_citation_is_blocked_and_removed() -> None:
 
     result = validate_output(state)
     assert result["execution_status"] == "BLOCKED"
-    assert result["validation_errors"] == ["UNKNOWN_CITATION"]
+    assert result["validation_errors"] == [
+        "UNKNOWN_CITATION",
+        "INVALID_CITATION_REFERENCES",
+    ]
     assert result["citations"] == []
     assert result["partial"] is False
 
@@ -213,16 +216,16 @@ def test_all_routing_combinations_end_to_end(
     calls: list[str] = []
     barrier = threading.Barrier(2)
 
-    def fake_router(state):
+    def fake_router(state, **_kwargs):
         return {"routes": routes, "routing_reason": "test route"}
 
-    def fake_rag(state):
+    def fake_rag(state, **_kwargs):
         calls.append("RAG")
         if query == "both":
             barrier.wait(timeout=3)
         return {"retrieved_chunks": [_policy_chunk()], "rag_error": None}
 
-    async def fake_mcp(_state):
+    async def fake_mcp(_state, **_kwargs):
         calls.append("MCP")
         if query == "both":
             await asyncio.to_thread(barrier.wait, 3)
@@ -232,7 +235,7 @@ def test_all_routing_combinations_end_to_end(
             "mcp_error": None,
         }
 
-    def fake_response(_state):
+    def fake_response(_state, **_kwargs):
         return {
             "response": "End-to-end route check passed.",
             "citations": [],

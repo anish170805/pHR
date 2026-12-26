@@ -1,16 +1,16 @@
 """Intent routing node with application-side route-combination validation."""
 
-from __future__ import annotations
-
 import json
 import logging
 import os
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 
 from utils.config import get_router_llm
 
 from utils.llm_errors import MAX_LLM_ATTEMPTS, FailureKind, LLMCallError, invoke_llm
+from ..events import emit_status
 from ..prompts import ROUTER_SYSTEM_PROMPT, ROUTER_USER_TEMPLATE
 from ..models.schema import (
     InvalidRouteCombinationError,
@@ -65,7 +65,13 @@ def _parse_decision(raw: object) -> RouteDecision:
     return RouteDecision(routes=routes, reason=decision.reason)
 
 
-def intent_router(state: AgentState, *, max_attempts: int | None = None) -> dict:
+def intent_router(
+    state: AgentState,
+    *,
+    max_attempts: int | None = None,
+    config: RunnableConfig | None = None,
+) -> dict:
+    emit_status("understanding", config)
     llm = get_router_llm().with_structured_output(RouteDecision, method="json_schema")
     attempts = _resolve_max_attempts(max_attempts)
 
