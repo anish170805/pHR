@@ -142,3 +142,46 @@ def test_two_bad_outputs_fail_without_execution() -> None:
     out, executed, _ = run("Hi", {"tool": "drop_table"}, {"tool": "drop_table"})
     assert out["mcp_error"] == "SELECTION_FAILED"
     assert executed == []
+
+
+def test_tool_selection_falls_back_when_primary_unavailable(monkeypatch) -> None:
+    import langgraph_agent.nodes.mcp_node as mcp_node
+
+    class _DownPrimary:
+        def with_structured_output(self, *_args, **_kwargs):
+            return self
+
+        def invoke(self, _messages):
+            raise RuntimeError("primary provider down")
+
+    class _WorkingFallback:
+        def with_structured_output(self, *_args, **_kwargs):
+            return self
+
+        def invoke(self, _messages):
+            return {"tool": "get_my_profile"}
+
+    monkeypatch.setattr(mcp_node, "get_mcp_selection_llm", lambda: _DownPrimary())
+    monkeypatch.setattr(
+        mcp_node, "get_mcp_selection_fallback_llm", lambda: _WorkingFallback()
+    )
+
+    ctx = build_agent_context(
+        employee_id="E102", role="employee", conversation_id="test", channel="text"
+    )
+    state = build_initial_state(ctx, "Show my profile")
+    executed = []
+
+    async def fake_call(employee_id, tool, args, *, timeout_seconds=None):
+        executed.append((employee_id, tool, args))
+        return {
+            "tool": tool,
+            "ok": True,
+            "data": {"employee_id": "E102"},
+            "error_code": None,
+        }
+
+    out = asyncio.run(mcp_node.mcp_execution(state, call=fake_call))
+
+    assert out["mcp_error"] is None
+    assert executed == [("E102", "get_my_profile", {})]

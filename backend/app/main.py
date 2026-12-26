@@ -11,6 +11,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth.routes import router as auth_router
 from app.chat.routes import router as chat_router
+from app.voice.internal_routes import router as internal_router
+from app.voice.routes import router as voice_router
 from services.agent_service import get_session_store
 
 logger = logging.getLogger(__name__)
@@ -66,6 +68,8 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="pHR API", lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(voice_router)
+app.include_router(internal_router)
 
 
 @app.get("/health")

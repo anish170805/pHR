@@ -7,10 +7,16 @@ import os
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
-from utils.config import get_router_llm
+from utils.config import get_router_fallback_llm, get_router_llm
 
-from utils.llm_errors import MAX_LLM_ATTEMPTS, FailureKind, LLMCallError, invoke_llm
+from utils.llm_errors import (
+    MAX_LLM_ATTEMPTS,
+    FailureKind,
+    LLMCallError,
+    invoke_llm_chain,
+)
 from ..events import emit_status
+from ..greetings import small_talk_reply
 from ..prompts import ROUTER_SYSTEM_PROMPT, ROUTER_USER_TEMPLATE
 from ..models.schema import (
     InvalidRouteCombinationError,
@@ -72,7 +78,17 @@ def intent_router(
     config: RunnableConfig | None = None,
 ) -> dict:
     emit_status("understanding", config)
-    llm = get_router_llm().with_structured_output(RouteDecision, method="json_schema")
+    if small_talk_reply(state["user_message"]):
+        # Terminal route; fixed_response supplies the greeting.
+        return {"routes": ["CLARIFY"], "routing_reason": "Small talk."}
+    builders = [
+        (
+            lambda build=build: build().with_structured_output(
+                RouteDecision, method="json_schema"
+            )
+        )
+        for build in (get_router_llm, get_router_fallback_llm)
+    ]
     attempts = _resolve_max_attempts(max_attempts)
 
     user_text = ROUTER_USER_TEMPLATE.format(
@@ -85,8 +101,8 @@ def intent_router(
     ]
 
     try:
-        decision = invoke_llm(
-            llm,
+        decision = invoke_llm_chain(
+            builders,
             messages,
             parse=_parse_decision,
             attempts=attempts,

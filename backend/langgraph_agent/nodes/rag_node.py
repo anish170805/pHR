@@ -11,9 +11,9 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
-from utils.config import get_router_llm
+from utils.config import get_query_rewrite_fallback_llm, get_query_rewrite_llm
 
-from utils.llm_errors import MAX_LLM_ATTEMPTS, LLMCallError, invoke_llm
+from utils.llm_errors import MAX_LLM_ATTEMPTS, LLMCallError, invoke_llm_chain
 from ..events import emit_status
 from ..prompts import QUERY_REWRITE_PROMPT, ROUTER_USER_TEMPLATE
 from ..node_logics.rag import rag_retrieval_node
@@ -56,15 +56,20 @@ def _search_query(state: AgentState, llm: Any) -> str:
             )
         ),
     ]
+    builders = (
+        (lambda: llm)
+        if llm is not None
+        else (get_query_rewrite_llm, get_query_rewrite_fallback_llm)
+    )
     try:
-        return invoke_llm(
-            llm or get_router_llm(),
+        return invoke_llm_chain(
+            builders,
             messages,
             parse=_parse_query,
             attempts=MAX_LLM_ATTEMPTS,
             label="Query rewrite",
         )
-    except (LLMCallError, ValueError):  # ValueError: LLM not configured
+    except LLMCallError:  # LLM not configured or both providers failed
         return message
 
 

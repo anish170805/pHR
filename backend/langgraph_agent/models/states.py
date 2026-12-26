@@ -1,6 +1,6 @@
 """Shared LangGraph agent state."""
 
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 Role = Literal["Employee", "HR", "IT", "Admin"]
 Route = Literal["RAG", "MCP", "REJECT", "CLARIFY"]
@@ -13,6 +13,7 @@ class AgentState(TypedDict):
     user_message: str
     conversation_id: str
     conversation_context: list[dict]
+    channel: NotRequired[str]  # set for voice turns only
 
     # Trusted identity context; supplied by the application
     employee_id: str

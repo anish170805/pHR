@@ -144,7 +144,21 @@ async function readChatStream(
   return result;
 }
 
-function ToolActivity({ events }: { events: ToolEvent[] }) {
+export function Activity({ label, events }: { label: string; events: ToolEvent[] }) {
+  return (
+    <div className="message-row assistant">
+      <div className="activity" role="status" aria-live="polite">
+        <div className="activity-head">
+          <span className="dots" aria-hidden="true"><i /><i /><i /></span>
+          <span>{label}</span>
+        </div>
+        <ToolActivity events={events} />
+      </div>
+    </div>
+  );
+}
+
+export function ToolActivity({ events }: { events: ToolEvent[] }) {
   if (!events.length) return null;
   return (
     <ul className="tool-activity" aria-label="Tool calls">
@@ -179,7 +193,7 @@ export function TextChat({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, processing]);
+  }, [messages, processing, activeStatus, activeToolEvents]);
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -297,14 +311,7 @@ export function TextChat({
             </div>
           </article>
         ))}
-        {processing && activeStatus && (
-          <p className="processing-status" role="status" aria-live="polite">{activeStatus}</p>
-        )}
-        {processing && activeToolEvents.length > 0 && (
-          <div className="active-tool-activity" role="status" aria-live="polite">
-            <ToolActivity events={activeToolEvents} />
-          </div>
-        )}
+        {processing && <Activity label={activeStatus || "Typing..."} events={activeToolEvents} />}
         <div ref={endRef} />
       </div>
 

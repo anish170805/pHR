@@ -284,12 +284,17 @@ def test_invalid_router_combination_fails_closed_without_branch_execution() -> N
 
     with (
         patch.object(routing_module, "get_router_llm", return_value=router),
+        patch.object(
+            routing_module,
+            "get_router_fallback_llm",
+            side_effect=TypeError("fallback should not be called"),
+        ),
         patch.object(graph_module, "rag_retrieval", unexpected_branch),
     ):
         app = graph_module.build_graph()
         result = asyncio.run(app.ainvoke(_state("invalid route")))
 
     assert result["routes"] == []
-    assert router.calls == 3
+    assert router.calls == 2
     assert calls == []
     assert result["execution_status"] == "FAILED"

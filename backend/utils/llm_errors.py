@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from enum import Enum
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 logger = logging.getLogger(__name__)
 MAX_LLM_ATTEMPTS = 3
@@ -96,10 +96,87 @@ def invoke_llm(
     raise LLMCallError(kind, attempts=attempt) from None
 
 
+def _attempt_budget(remaining: int, later_models: int) -> int:
+    """Share the total attempt cap while reserving a try for each fallback."""
+    if later_models == 0:
+        return remaining
+    usable = remaining - min(later_models, remaining - 1)
+    return min(2, usable) if usable >= 1 else 0
+
+
+def invoke_llm_chain(
+    llms: Sequence[Callable[[], Any]],
+    messages: list,
+    *,
+    parse: Callable[[Any], Any] | None = None,
+    attempts: int = MAX_LLM_ATTEMPTS,
+    label: str = "LLM",
+) -> Any:
+    """Invoke a primary model, then fall back to later configured models.
+
+    Every builder returns a model for one role. All models share the same
+    bounded call cap (``MAX_LLM_ATTEMPTS``). Bad output retries the same
+    model; unavailable or misconfigured providers hand off to the next
+    model while attempts remain.
+    """
+    if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
+        raise ValueError("attempts must be an integer >= 1.")
+    builders = list(llms)
+    if not builders:
+        raise ValueError("at least one LLM builder is required.")
+    remaining = min(attempts, MAX_LLM_ATTEMPTS)
+    last_error: LLMCallError | None = None
+
+    for index, build in enumerate(builders):
+        if remaining < 1:
+            break
+        later = len(builders) - index - 1
+        model_attempts = _attempt_budget(remaining, later)
+        if model_attempts < 1:
+            break
+        try:
+            model = build()
+        except ValueError as exc:  # LLMConfigError: provider/model not configured
+            last_error = LLMCallError(FailureKind.MISCONFIGURED, attempts=0)
+            logger.warning(
+                "%s model %d/%d is not configured: %s",
+                label,
+                index + 1,
+                len(builders),
+                type(exc).__name__,
+            )
+            continue
+        try:
+            return invoke_llm(
+                model,
+                messages,
+                parse=parse,
+                attempts=model_attempts,
+                label=label,
+            )
+        except LLMCallError as exc:
+            last_error = exc
+            if exc.kind is FailureKind.BAD_OUTPUT:
+                raise
+            remaining -= exc.attempts
+            if remaining >= 1 and later > 0:
+                logger.warning(
+                    "%s model %d/%d unavailable (%s); trying fallback.",
+                    label,
+                    index + 1,
+                    len(builders),
+                    exc.kind.value,
+                )
+    if last_error is not None:
+        raise last_error
+    raise LLMCallError(FailureKind.UNAVAILABLE, attempts=0)
+
+
 __all__ = [
     "MAX_LLM_ATTEMPTS",
     "FailureKind",
     "LLMCallError",
     "classify_llm_error",
     "invoke_llm",
+    "invoke_llm_chain",
 ]

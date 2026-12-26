@@ -169,6 +169,10 @@ def test_live_section_11_and_adversarial_table() -> None:
 
 def test_live_fake_api_key_logs_misconfigured(monkeypatch, caplog) -> None:
     monkeypatch.setenv("GROQ_API_KEY", "test-fake-groq-key-not-valid")
+    monkeypatch.setenv("ROUTER_PROVIDER", "groq")
+    monkeypatch.setenv("ROUTER_MODEL", "openai/gpt-oss-20b")
+    monkeypatch.setenv("ROUTER_FALLBACK_PROVIDER", "groq")
+    monkeypatch.setenv("ROUTER_FALLBACK_MODEL", "openai/gpt-oss-20b")
     caplog.set_level(logging.WARNING)
 
     result = routing.intent_router(

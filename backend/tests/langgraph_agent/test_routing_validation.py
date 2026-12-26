@@ -48,11 +48,21 @@ class _FakeLLMFactory:
         return self.structured_llm
 
 
+class _UnexpectedFallbackFactory:
+    def with_structured_output(self, schema, *, method: str):
+        raise TypeError("fallback should not be called")
+
+
 def _patch_llm(monkeypatch, structured_llm: _FakeStructuredLLM) -> None:
     monkeypatch.setattr(
         routing,
         "get_router_llm",
         lambda: _FakeLLMFactory(structured_llm),
+    )
+    monkeypatch.setattr(
+        routing,
+        "get_router_fallback_llm",
+        _UnexpectedFallbackFactory,
     )
 
 
@@ -115,7 +125,6 @@ def test_intent_router_returns_controlled_failure_after_retry(monkeypatch) -> No
         [
             {"routes": ["MCP", "CLARIFY"], "reason": "bad one"},
             {"routes": ["RAG", "MCP", "REJECT"], "reason": "bad two"},
-            {"routes": ["REJECT", "CLARIFY"], "reason": "bad three"},
         ]
     )
     _patch_llm(monkeypatch, structured_llm)
@@ -126,7 +135,7 @@ def test_intent_router_returns_controlled_failure_after_retry(monkeypatch) -> No
         "routes": [],
         "routing_reason": routing.CONTROLLED_FAILURE_REASON,
     }
-    assert structured_llm.calls == 3
+    assert structured_llm.calls == 2
 
 
 def test_intent_router_retries_after_pydantic_validation_error(monkeypatch) -> None:

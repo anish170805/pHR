@@ -3,6 +3,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { AppShell } from "./components/app-shell";
 import { TextChat } from "./components/text-chat";
+import { VoiceMode } from "./components/voice-mode";
 
 type Identity = { employee_id: string; full_name: string };
 type ApiError = { error?: { code?: string; message?: string } };
@@ -36,6 +37,7 @@ export default function Home() {
   const [submitting, setSubmitting] = useState(false);
   const [mode, setMode] = useState<"text" | "voice" | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -101,8 +103,10 @@ export default function Home() {
   if (loading) return <main className="screen" aria-busy="true"><span className="wordmark">pHR</span></main>;
 
   if (identity) return (
-    <AppShell mode={mode ?? "selection"} employeeId={identity.employee_id} conversationId={mode === "text" ? conversationId : null} onLogout={handleLogout}>
+    <AppShell mode={mode ?? "selection"} employeeId={identity.employee_id} conversationId={mode ? conversationId : null} connectionStatus={mode === "voice" ? connectionStatus : null} onLogout={handleLogout}>
       {mode === "text" ? (
+        <>
+        <button className="back-button chat-back" type="button" onClick={() => setMode(null)}>← Back to modes</button>
         <TextChat
           conversationId={conversationId}
           onConversationId={setConversationId}
@@ -112,12 +116,21 @@ export default function Home() {
             setError("Your session expired. Please log in again.");
           }}
         />
+        </>
       ) : mode === "voice" ? (
-        <section className="choice-wrap" aria-labelledby="voice-heading">
-          <h1 id="voice-heading" className="choice-title">Voice Mode</h1>
-          <p className="mode-note">Voice mode will be available here.</p>
+        <>
+          <VoiceMode
+            conversationId={conversationId}
+            onConversationId={setConversationId}
+            onConnectionStatus={setConnectionStatus}
+            onSessionExpired={() => {
+              setIdentity(null);
+              setMode(null);
+              setError("Your session expired. Please log in again.");
+            }}
+          />
           <button className="back-button" type="button" onClick={() => setMode(null)}>Back to modes</button>
-        </section>
+        </>
       ) : (
         <section className="choice-wrap" aria-labelledby="choice-heading">
           <h1 id="choice-heading" className="choice-title">How can we help?</h1>

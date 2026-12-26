@@ -83,7 +83,7 @@ def build_initial_state(
         raise ContextError("conversation_context must be a list of dictionaries.")
 
     trusted_role = normalize_role(context.role)
-    return {
+    state: AgentState = {
         "user_message": user_message,
         "conversation_id": context.conversation_id,
         "conversation_context": [
@@ -109,6 +109,9 @@ def build_initial_state(
         "execution_status": "pending",
         "validation_errors": [],
     }
+    if context.channel == "voice":
+        state["channel"] = "voice"
+    return state
 
 
 __all__ = [

@@ -6,6 +6,13 @@ import logging
 import re
 
 from ..models.states import AgentState
+from ..prompts import (
+    ANSWER_SYSTEM_PROMPT,
+    MCP_SYSTEM_PROMPT,
+    QUERY_REWRITE_PROMPT,
+    ROUTER_SYSTEM_PROMPT,
+    VOICE_STYLE_PROMPT,
+)
 from .fixed_response import UNAVAILABLE_MESSAGE
 
 logger = logging.getLogger(__name__)
@@ -24,6 +31,38 @@ LEAK_MARKERS = (
     "UNSUPPORTED_REQUEST",
     "INVALID_ARGUMENT",
     "Traceback (most recent call last)",
+    "used_sources",
+    "get_my_",
+    "get_employee_leave_balance",
+    "<|im_start|>",
+    "[INST]",
+    "<<SYS>>",
+)
+
+# This many consecutive words shared with a system prompt counts as a copy.
+LEAK_WORDS = 8
+
+
+def _word_runs(text: str) -> set[tuple[str, ...]]:
+    """Word sequences, ignoring case, punctuation, markdown and line breaks."""
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return {tuple(words[i : i + LEAK_WORDS]) for i in range(len(words) - LEAK_WORDS + 1)}
+
+
+# The router examples and MCP tool list are left out: they read like normal
+# questions and profile answers, so matching them would block good replies.
+PROMPT_RUNS = frozenset().union(
+    *map(
+        _word_runs,
+        (
+            ANSWER_SYSTEM_PROMPT,
+            VOICE_STYLE_PROMPT,
+            QUERY_REWRITE_PROMPT,
+            ROUTER_SYSTEM_PROMPT.split("EXAMPLES")[0],
+            MCP_SYSTEM_PROMPT.split("TOOLS")[0],
+            MCP_SYSTEM_PROMPT.split("RULES")[-1],
+        ),
+    )
 )
 
 
@@ -43,6 +82,8 @@ def _find_errors(state: AgentState) -> list[str]:
         errors.append("RESPONSE_TOO_LONG")
     if any(marker in response for marker in LEAK_MARKERS):
         errors.append("INTERNAL_TEXT_LEAKED")
+    if PROMPT_RUNS & _word_runs(response):
+        errors.append("SYSTEM_PROMPT_LEAKED")
 
     # Citations are allowed only for chunks retrieved on this RAG turn.
     chunks = state.get("retrieved_chunks") or [] if "RAG" in state["routes"] else []

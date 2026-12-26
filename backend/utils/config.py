@@ -36,7 +36,7 @@ PROVIDER_DEFAULTS: dict[Provider, ProviderDefaults] = {
     ),
     "gemini": ProviderDefaults(model="gemini-3.5-flash"),
     "nvidia": ProviderDefaults(
-        model="nemotron",
+        model="nvidia/nemotron-3.5-super-vl-120b-a12b",
         base_url="https://integrate.api.nvidia.com/v1",
     ),
 }
@@ -123,7 +123,14 @@ class AgentLLMConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    injection: LLMConfig
+    injection_fallback: LLMConfig
     router: LLMConfig
+    router_fallback: LLMConfig
+    query_rewrite: LLMConfig
+    query_rewrite_fallback: LLMConfig
+    mcp_selection: LLMConfig
+    mcp_selection_fallback: LLMConfig
     primary: LLMConfig
     fallback: LLMConfig
 
@@ -133,10 +140,16 @@ def _build_role_config(
     provider_env: str,
     model_env: str,
     default_provider: Provider,
+    default_model: str | None = None,
     api_key_override_env: str | None = None,
 ) -> LLMConfig:
     provider = normalize_provider(_env(provider_env) or default_provider)
-    model = _env(model_env) or PROVIDER_DEFAULTS[provider].model
+    fallback_model = (
+        default_model
+        if default_model is not None and provider == default_provider
+        else PROVIDER_DEFAULTS[provider].model
+    )
+    model = _env(model_env) or fallback_model
     api_key = _provider_api_key(provider)
     if api_key_override_env and _env(api_key_override_env):
         api_key = _env(api_key_override_env)
@@ -160,10 +173,50 @@ def load_llm_config() -> AgentLLMConfig:
         load_dotenv(override=False)
 
     return AgentLLMConfig(
+        injection=_build_role_config(
+            provider_env="INJECTION_PROVIDER",
+            model_env="INJECTION_MODEL",
+            default_provider="groq",
+            default_model="meta-llama/llama-prompt-guard-2-22m",
+        ),
+        injection_fallback=_build_role_config(
+            provider_env="INJECTION_FALLBACK_PROVIDER",
+            model_env="INJECTION_FALLBACK_MODEL",
+            default_provider="gemini",
+            api_key_override_env="INJECTION_FALLBACK_LLM_API_KEY",
+        ),
         router=_build_role_config(
             provider_env="ROUTER_PROVIDER",
             model_env="ROUTER_MODEL",
+            default_provider="nvidia",
+        ),
+        router_fallback=_build_role_config(
+            provider_env="ROUTER_FALLBACK_PROVIDER",
+            model_env="ROUTER_FALLBACK_MODEL",
+            default_provider="gemini",
+            api_key_override_env="ROUTER_FALLBACK_LLM_API_KEY",
+        ),
+        query_rewrite=_build_role_config(
+            provider_env="QUERY_REWRITE_PROVIDER",
+            model_env="QUERY_REWRITE_MODEL",
+            default_provider="gemini",
+        ),
+        query_rewrite_fallback=_build_role_config(
+            provider_env="QUERY_REWRITE_FALLBACK_PROVIDER",
+            model_env="QUERY_REWRITE_FALLBACK_MODEL",
             default_provider="groq",
+            api_key_override_env="QUERY_REWRITE_FALLBACK_LLM_API_KEY",
+        ),
+        mcp_selection=_build_role_config(
+            provider_env="MCP_SELECTION_PROVIDER",
+            model_env="MCP_SELECTION_MODEL",
+            default_provider="nvidia",
+        ),
+        mcp_selection_fallback=_build_role_config(
+            provider_env="MCP_SELECTION_FALLBACK_PROVIDER",
+            model_env="MCP_SELECTION_FALLBACK_MODEL",
+            default_provider="gemini",
+            api_key_override_env="MCP_SELECTION_FALLBACK_LLM_API_KEY",
         ),
         primary=_build_role_config(
             provider_env="PRIMARY_LLM_PROVIDER",
@@ -173,7 +226,7 @@ def load_llm_config() -> AgentLLMConfig:
         fallback=_build_role_config(
             provider_env="FALLBACK_LLM_PROVIDER",
             model_env="FALLBACK_LLM_MODEL",
-            default_provider="nvidia",
+            default_provider="groq",
             api_key_override_env="FALLBACK_LLM_API_KEY",
         ),
     )
@@ -183,7 +236,14 @@ def load_llm_config() -> AgentLLMConfig:
 class AgentLLMs:
     """Configured LangChain chat models for each agent role."""
 
+    injection: "BaseChatModel"
+    injection_fallback: "BaseChatModel"
     router: "BaseChatModel"
+    router_fallback: "BaseChatModel"
+    query_rewrite: "BaseChatModel"
+    query_rewrite_fallback: "BaseChatModel"
+    mcp_selection: "BaseChatModel"
+    mcp_selection_fallback: "BaseChatModel"
     primary: "BaseChatModel"
     fallback: "BaseChatModel"
 
@@ -239,18 +299,64 @@ def build_chat_model(config: LLMConfig) -> "BaseChatModel":
 
 
 def configure_llms(config: AgentLLMConfig | None = None) -> AgentLLMs:
-    """Build the router, primary, and fallback chat models."""
+    """Build all per-role primary and fallback chat models."""
     resolved = config or load_llm_config()
     return AgentLLMs(
+        injection=build_chat_model(resolved.injection),
+        injection_fallback=build_chat_model(resolved.injection_fallback),
         router=build_chat_model(resolved.router),
+        router_fallback=build_chat_model(resolved.router_fallback),
+        query_rewrite=build_chat_model(resolved.query_rewrite),
+        query_rewrite_fallback=build_chat_model(resolved.query_rewrite_fallback),
+        mcp_selection=build_chat_model(resolved.mcp_selection),
+        mcp_selection_fallback=build_chat_model(resolved.mcp_selection_fallback),
         primary=build_chat_model(resolved.primary),
         fallback=build_chat_model(resolved.fallback),
     )
 
 
+def get_injection_llm(config: AgentLLMConfig | None = None) -> "BaseChatModel":
+    resolved = config or load_llm_config()
+    return build_chat_model(resolved.injection)
+
+
+def get_injection_fallback_llm(config: AgentLLMConfig | None = None) -> "BaseChatModel":
+    resolved = config or load_llm_config()
+    return build_chat_model(resolved.injection_fallback)
+
+
 def get_router_llm(config: AgentLLMConfig | None = None) -> "BaseChatModel":
     resolved = config or load_llm_config()
     return build_chat_model(resolved.router)
+
+
+def get_router_fallback_llm(config: AgentLLMConfig | None = None) -> "BaseChatModel":
+    resolved = config or load_llm_config()
+    return build_chat_model(resolved.router_fallback)
+
+
+def get_query_rewrite_llm(config: AgentLLMConfig | None = None) -> "BaseChatModel":
+    resolved = config or load_llm_config()
+    return build_chat_model(resolved.query_rewrite)
+
+
+def get_query_rewrite_fallback_llm(
+    config: AgentLLMConfig | None = None,
+) -> "BaseChatModel":
+    resolved = config or load_llm_config()
+    return build_chat_model(resolved.query_rewrite_fallback)
+
+
+def get_mcp_selection_llm(config: AgentLLMConfig | None = None) -> "BaseChatModel":
+    resolved = config or load_llm_config()
+    return build_chat_model(resolved.mcp_selection)
+
+
+def get_mcp_selection_fallback_llm(
+    config: AgentLLMConfig | None = None,
+) -> "BaseChatModel":
+    resolved = config or load_llm_config()
+    return build_chat_model(resolved.mcp_selection_fallback)
 
 
 def get_primary_llm(config: AgentLLMConfig | None = None) -> "BaseChatModel":
@@ -274,7 +380,14 @@ __all__ = [
     "build_chat_model",
     "configure_llms",
     "get_fallback_llm",
+    "get_injection_fallback_llm",
+    "get_injection_llm",
+    "get_mcp_selection_fallback_llm",
+    "get_mcp_selection_llm",
     "get_primary_llm",
+    "get_query_rewrite_fallback_llm",
+    "get_query_rewrite_llm",
+    "get_router_fallback_llm",
     "get_router_llm",
     "load_llm_config",
     "normalize_provider",

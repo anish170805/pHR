@@ -1,0 +1,50 @@
+/* Larger type, boxed top bar, typing dots, voice dock. Loaded after globals.css. */
+body { font-family: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, sans-serif; }
+.topbar { min-height: 76px; gap: 12px; padding: 12px 24px; background: #101010; border-bottom: 1px solid var(--border); }
+.topbar-wordmark, .topbar-mode, .meta-item, .logout { height: 44px; display: inline-flex; align-items: center; border: 1px solid #333; border-radius: 10px; background: var(--surface-raised); padding: 0 14px; }
+.topbar-wordmark { background: #eee; border-color: #eee; color: #101010; font-size: 24px; }
+.topbar-mode { font-size: 16px; font-weight: 600; color: var(--foreground); }
+.topbar-meta { gap: 12px; }
+.meta-label { font-size: 14px; color: #9a9a9a; }
+.meta-value { font-size: 14px; color: #eee; }
+.logout { font-size: 15px; color: var(--foreground); }
+.logout:hover { border-color: #888; }
+.connection-dot { width: 9px; height: 9px; background: #eee; }
+
+.login-form label, .error-message, .mode-note, .chat-error { font-size: 15px; }
+.login-form input, .login-button { height: 50px; font-size: 17px; }
+.choice-title { font-size: 30px; }
+.mode-name { font-size: 20px; }
+.mode-description { font-size: 16px; }
+.message-bubble { font-size: 17px; }
+.chat-textarea { font-size: 17px; line-height: 24px; }
+.composer-hint { font-size: 13px; }
+.citation-item, .partial-notice { font-size: 14px; }
+.citation-meta, .copy-feedback { font-size: 13px; }
+.back-button { font-size: 15px; }
+.shell-content:has(.chat-screen) { flex-direction: column; }
+.chat-back { align-self: flex-start; flex: 0 0 auto; }
+
+.activity { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); padding: 12px 16px; font-size: 16px; color: #c4c4c4; }
+.activity-head { display: flex; align-items: center; gap: 12px; }
+.dots { display: inline-flex; gap: 5px; }
+.dots i { width: 8px; height: 8px; border-radius: 50%; background: #eee; animation: dot 1.2s infinite ease-in-out; }
+.dots i:nth-child(2) { animation-delay: .15s; }
+.dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 0%, 60%, 100% { opacity: .25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-5px); } }
+.tool-activity { font-size: 14px; }
+
+.app-shell:has(.voice-screen), .app-shell:has(.chat-screen) { height: 100vh; height: 100dvh; }
+.shell-content:has(.voice-screen) { padding: 0 24px 14px; }
+.voice-transcript { padding-top: 28px; }
+.voice-dock { width: 100%; flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 10px; border: 1px solid #333; border-radius: 24px; background: var(--surface); padding: 14px; }
+.waveform { display: flex; align-items: center; justify-content: center; gap: 4px; height: 56px; width: 100%; overflow: hidden; }
+.waveform i { width: 5px; height: 100%; flex: 0 1 5px; border-radius: 3px; background: #eee; transform: scaleY(.06); transition: transform 60ms linear; }
+.voice-state { margin: 0; font-size: 16px; }
+.voice-controls { margin: 0; gap: 14px; }
+.voice-controls button { min-width: 130px; border-radius: 999px; padding: 13px 24px; font-size: 16px; font-weight: 600; }
+.voice-controls button[aria-pressed="true"] { background: #eee; color: #101010; }
+
+@media (max-width: 760px) { .topbar-meta { gap: 8px; } .meta-item { padding: 0 10px; } .meta-label { display: none; } }
+@media (max-width: 520px) { .topbar-mode { display: none; } .meta-value { font-size: 12px; } .voice-controls button { min-width: 110px; } }
+@media (prefers-reduced-motion: reduce) { .dots i { animation: none; } }

@@ -15,6 +15,7 @@ from app.auth.agent_context import build_context_for_user
 from app.auth.dependencies import get_current_user_for_state_change
 from app.auth.service import UserIdentity
 from app.chat.schemas import ChatCitation, ChatRequest, ChatResponse
+from app.security.concurrency import agent_runs
 from services.agent_service import (
     StatusEventHandler,
     ToolEventHandler,
@@ -74,12 +75,13 @@ async def _run_chat_turn(
         channel="text",
     )
     try:
-        result = await run_agent(
-            payload.message,
-            context,
-            on_tool_event=on_tool_event,
-            on_status_event=on_status_event,
-        )
+        with agent_runs.slot(user.employee_id):
+            result = await run_agent(
+                payload.message,
+                context,
+                on_tool_event=on_tool_event,
+                on_status_event=on_status_event,
+            )
     except SessionAccessError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

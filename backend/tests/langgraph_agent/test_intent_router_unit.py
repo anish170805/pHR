@@ -49,8 +49,22 @@ class _FakeLLM:
         return self.structured
 
 
-def _patch(monkeypatch, structured: _FakeStructuredLLM) -> None:
+def _unexpected_fallback():
+    raise TypeError("router fallback should not be called")
+
+
+def _patch(
+    monkeypatch,
+    structured: _FakeStructuredLLM,
+    fallback: _FakeStructuredLLM | None = None,
+) -> None:
     monkeypatch.setattr(routing, "get_router_llm", lambda: _FakeLLM(structured))
+    if fallback is None:
+        monkeypatch.setattr(routing, "get_router_fallback_llm", _unexpected_fallback)
+    else:
+        monkeypatch.setattr(
+            routing, "get_router_fallback_llm", lambda: _FakeLLM(fallback)
+        )
 
 
 def _state(user_message: str = "How many casual leaves do I have?") -> dict:
@@ -93,7 +107,6 @@ def test_bad_output_twice_returns_empty_routes_validation_reason(monkeypatch) ->
         [
             {"routes": ["MCP", "CLARIFY"], "reason": "bad one"},
             {"routes": ["RAG", "MCP", "REJECT"], "reason": "bad two"},
-            {"routes": ["REJECT", "CLARIFY"], "reason": "bad three"},
         ]
     )
     _patch(monkeypatch, structured)
@@ -105,7 +118,7 @@ def test_bad_output_twice_returns_empty_routes_validation_reason(monkeypatch) ->
         "routing_reason": routing.CONTROLLED_FAILURE_REASON,
     }
     assert "validation" in result["routing_reason"].lower()
-    assert structured.call_count == 3
+    assert structured.call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -117,8 +130,9 @@ def test_bad_output_twice_returns_empty_routes_validation_reason(monkeypatch) ->
     ],
 )
 def test_transient_or_server_error_unavailable_after_retries(monkeypatch, error) -> None:
-    structured = _FakeStructuredLLM([error, error, error])
-    _patch(monkeypatch, structured)
+    primary = _FakeStructuredLLM([error, error])
+    fallback = _FakeStructuredLLM([error])
+    _patch(monkeypatch, primary, fallback)
 
     result = routing.intent_router(_state())
 
@@ -126,18 +140,51 @@ def test_transient_or_server_error_unavailable_after_retries(monkeypatch, error)
         "routes": [],
         "routing_reason": routing.UNAVAILABLE_REASON,
     }
-    assert structured.call_count == 3
+    assert primary.call_count == 2
+    assert fallback.call_count == 1
 
 
-@pytest.mark.parametrize("status", [401, 403, 404])
-def test_auth_or_not_found_error_one_call(monkeypatch, status) -> None:
-    structured = _FakeStructuredLLM([_HTTPError(status)])
-    _patch(monkeypatch, structured)
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("timed out"),
+        _HTTPError(429),
+        _HTTPError(500),
+    ],
+)
+def test_unavailable_primary_uses_fallback_model(monkeypatch, error) -> None:
+    primary = _FakeStructuredLLM([error, error])
+    fallback = _FakeStructuredLLM(
+        [{"routes": ["RAG"], "reason": "policy entitlement via fallback"}]
+    )
+    _patch(monkeypatch, primary, fallback)
 
     result = routing.intent_router(_state())
 
-    assert result["routes"] == []
-    assert structured.call_count == 1
+    assert result == {
+        "routes": ["RAG"],
+        "routing_reason": "policy entitlement via fallback",
+    }
+    assert primary.call_count == 2
+    assert fallback.call_count == 1
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_auth_or_not_found_error_falls_back_to_second_model(monkeypatch, status) -> None:
+    primary = _FakeStructuredLLM([_HTTPError(status)])
+    fallback = _FakeStructuredLLM(
+        [{"routes": ["CLARIFY"], "reason": "fallback after misconfigured primary"}]
+    )
+    _patch(monkeypatch, primary, fallback)
+
+    result = routing.intent_router(_state())
+
+    assert result == {
+        "routes": ["CLARIFY"],
+        "routing_reason": "fallback after misconfigured primary",
+    }
+    assert primary.call_count == 1
+    assert fallback.call_count == 1
 
 
 def test_bad_request_400_then_good_succeeds(monkeypatch) -> None:

@@ -268,12 +268,26 @@ class GraphHarness:
         self.injection_guard = FakeInjectionGuard(blocked=injection_blocked)
 
         monkeypatch = self.monkeypatch
-        for module in (
-            self.routing_module,
+        monkeypatch.setattr(self.routing_module, "get_router_llm", lambda: self.router)
+        monkeypatch.setattr(
+            self.routing_module, "get_router_fallback_llm", lambda: self.router
+        )
+        monkeypatch.setattr(
+            self.rag_node_module, "get_query_rewrite_llm", lambda: self.router
+        )
+        monkeypatch.setattr(
             self.rag_node_module,
+            "get_query_rewrite_fallback_llm",
+            lambda: self.router,
+        )
+        monkeypatch.setattr(
+            self.mcp_node_module, "get_mcp_selection_llm", lambda: self.router
+        )
+        monkeypatch.setattr(
             self.mcp_node_module,
-        ):
-            monkeypatch.setattr(module, "get_router_llm", lambda: self.router)
+            "get_mcp_selection_fallback_llm",
+            lambda: self.router,
+        )
         monkeypatch.setattr(
             self.response_node_module, "get_primary_llm", lambda: self.answer
         )

@@ -133,6 +133,8 @@ def stub_groq(monkeypatch):
     monkeypatch.setenv("GROQ_BASE_URL", server.base_url)
     monkeypatch.setenv("ROUTER_PROVIDER", "groq")
     monkeypatch.setenv("ROUTER_MODEL", "openai/gpt-oss-20b")
+    monkeypatch.setenv("ROUTER_FALLBACK_PROVIDER", "groq")
+    monkeypatch.setenv("ROUTER_FALLBACK_MODEL", "openai/gpt-oss-20b")
     monkeypatch.setenv("ROUTER_MAX_RETRIES", "0")
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "10")
     monkeypatch.setenv("LLM_TEMPERATURE", "0")
@@ -233,7 +235,9 @@ def test_bad_output_twice_returns_empty_routes_validation_reason(stub_groq) -> N
 
 
 @pytest.mark.parametrize("status", [429, 500])
-def test_real_chatgroq_429_500_unavailable_one_call(stub_groq, status) -> None:
+def test_real_chatgroq_429_500_unavailable_exhausts_fallback(stub_groq, status) -> None:
+    stub_groq.enqueue_error(status)
+    stub_groq.enqueue_error(status)
     stub_groq.enqueue_error(status)
 
     result = routing.intent_router(_state())
@@ -242,11 +246,27 @@ def test_real_chatgroq_429_500_unavailable_one_call(stub_groq, status) -> None:
         "routes": [],
         "routing_reason": routing.UNAVAILABLE_REASON,
     }
-    assert len(stub_groq.requests) == 1
+    # Two primary attempts, then one attempt on the fallback model.
+    assert len(stub_groq.requests) == 3
 
 
-def test_real_chatgroq_timeout_unavailable_one_call(stub_groq, monkeypatch) -> None:
+def test_real_chatgroq_429_uses_fallback_model(stub_groq) -> None:
+    stub_groq.enqueue_error(429)
+    stub_groq.enqueue_error(429)
+    stub_groq.enqueue_ok(["RAG"], "fallback route")
+
+    result = routing.intent_router(_state())
+
+    assert result == {"routes": ["RAG"], "routing_reason": "fallback route"}
+    assert len(stub_groq.requests) == 3
+
+
+def test_real_chatgroq_timeout_unavailable_exhausts_fallback(
+    stub_groq, monkeypatch
+) -> None:
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "0.05")
+    stub_groq.enqueue_error(200, "ignored", delay=0.4)
+    stub_groq.enqueue_error(200, "ignored", delay=0.4)
     stub_groq.enqueue_error(200, "ignored", delay=0.4)
 
     result = routing.intent_router(_state())
@@ -255,17 +275,20 @@ def test_real_chatgroq_timeout_unavailable_one_call(stub_groq, monkeypatch) -> N
         "routes": [],
         "routing_reason": routing.UNAVAILABLE_REASON,
     }
-    assert len(stub_groq.requests) == 1
+    assert len(stub_groq.requests) == 3
 
 
 @pytest.mark.parametrize("status", [401, 403, 404])
-def test_real_chatgroq_auth_not_found_one_call(stub_groq, status) -> None:
+def test_real_chatgroq_auth_not_found_falls_back_to_second_model(
+    stub_groq, status
+) -> None:
     stub_groq.enqueue_error(status)
+    stub_groq.enqueue_ok(["CLARIFY"], "fallback route")
 
     result = routing.intent_router(_state())
 
-    assert result["routes"] == []
-    assert len(stub_groq.requests) == 1
+    assert result == {"routes": ["CLARIFY"], "routing_reason": "fallback route"}
+    assert len(stub_groq.requests) == 2
 
 
 def test_real_chatgroq_400_then_good_succeeds(stub_groq) -> None:

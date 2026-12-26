@@ -4,6 +4,7 @@ const API_BASE = (process.env.PHR_API_URL ?? "http://localhost:8000").replace(/\
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
+  if (path[0]?.toLowerCase() === "internal") return new Response(null, { status: 404 });
   const target = `${API_BASE}/${path.map(encodeURIComponent).join("/")}${request.nextUrl.search}`;
   const headers = new Headers();
   for (const name of ["accept", "content-type", "cookie", "x-csrf-token", "origin"]) {

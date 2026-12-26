@@ -133,6 +133,13 @@ class SessionStore:
             session.users -= 1
             session.last_used = self._clock()
 
+    def assert_owner(self, conversation_id: str, employee_id: str) -> None:
+        """Raise SessionAccessError if a live conversation belongs to someone else."""
+        self.cleanup()
+        session = self._sessions.get(conversation_id)
+        if session is not None:
+            self._check_owner(session, employee_id)
+
     def clear(self, conversation_id: str, employee_id: str) -> None:
         """End a session (logout, delete, voice session end)."""
         session = self._sessions.get(conversation_id)

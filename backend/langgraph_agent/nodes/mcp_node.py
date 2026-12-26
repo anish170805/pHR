@@ -17,9 +17,9 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
-from utils.config import get_router_llm
+from utils.config import get_mcp_selection_fallback_llm, get_mcp_selection_llm
 
-from utils.llm_errors import LLMCallError, invoke_llm
+from utils.llm_errors import LLMCallError, invoke_llm_chain
 from ..events import TOOL_EVENT, aemit_status
 from ..node_logics.mcp_execution import execute_mcp_tool
 from ..prompts import MCP_SYSTEM_PROMPT, ROUTER_USER_TEMPLATE
@@ -66,9 +66,17 @@ class ToolSelection(BaseModel):
 
 
 def _select_tool(state: AgentState, llm: Any) -> ToolSelection:
-    model = llm or get_router_llm().with_structured_output(
-        ToolSelection, method="json_schema"
-    )
+    if llm is not None:
+        builders = [lambda: llm]
+    else:
+        builders = [
+            (
+                lambda build=build: build().with_structured_output(
+                    ToolSelection, method="json_schema"
+                )
+            )
+            for build in (get_mcp_selection_llm, get_mcp_selection_fallback_llm)
+        ]
     messages = [
         SystemMessage(MCP_SYSTEM_PROMPT.format(today=date.today().isoformat())),
         HumanMessage(
@@ -80,8 +88,11 @@ def _select_tool(state: AgentState, llm: Any) -> ToolSelection:
             )
         ),
     ]
-    return invoke_llm(
-        model, messages, parse=ToolSelection.model_validate, label="MCP selection"
+    return invoke_llm_chain(
+        builders,
+        messages,
+        parse=ToolSelection.model_validate,
+        label="MCP selection",
     )
 
 

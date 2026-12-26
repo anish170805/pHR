@@ -12,13 +12,8 @@ from utils.config import get_fallback_llm, get_primary_llm
 
 from ..events import emit_status
 from .fixed_response import UNAVAILABLE_MESSAGE
-from utils.llm_errors import (
-    MAX_LLM_ATTEMPTS,
-    FailureKind,
-    LLMCallError,
-    invoke_llm,
-)
-from ..prompts import ANSWER_SYSTEM_PROMPT, ROUTER_USER_TEMPLATE
+from utils.llm_errors import MAX_LLM_ATTEMPTS, LLMCallError, invoke_llm_chain
+from ..prompts import ANSWER_SYSTEM_PROMPT, ROUTER_USER_TEMPLATE, VOICE_STYLE_PROMPT
 from ..models.schema import Citation
 from ..models.states import AgentState
 
@@ -55,42 +50,35 @@ def _ask_llm(state: AgentState, chunks: list, record: dict | None, llms) -> Gene
         conversation_context=json.dumps(state["conversation_context"][-6:]),
         user_message=state["user_message"],
     )
+    system_prompt = ANSWER_SYSTEM_PROMPT
+    if state.get("channel") == "voice":
+        system_prompt = f"{ANSWER_SYSTEM_PROMPT}\n\n{VOICE_STYLE_PROMPT}"
     messages = [
-        SystemMessage(ANSWER_SYSTEM_PROMPT),
+        SystemMessage(system_prompt),
         HumanMessage(
             f"<policy_sources>\n{sources}\n</policy_sources>\n\n"
             f"<employee_record>\n{json.dumps(record, default=str)}\n</employee_record>\n\n"
             f"{question}"
         ),
     ]
-    builders = list(llms)
-    remaining_attempts = MAX_LLM_ATTEMPTS
-    for index, build in enumerate(builders):
-        if remaining_attempts < 1:
-            break
-        # Reserve one final attempt for a configured fallback provider. The
-        # complete primary/fallback chain stays within the same three-call cap.
-        attempts = (
-            min(2, remaining_attempts)
-            if index < len(builders) - 1
-            else remaining_attempts
-        )
-        try:
-            model = build().with_structured_output(GeneratedAnswer, method="json_schema")
-            return invoke_llm(
-                model,
-                messages,
-                parse=GeneratedAnswer.model_validate,
-                attempts=attempts,
-                label="Answer",
+    builders = [
+        (
+            lambda build=build: build().with_structured_output(
+                GeneratedAnswer, method="json_schema"
             )
-        except LLMCallError as exc:
-            if exc.kind is not FailureKind.UNAVAILABLE:
-                return None
-            remaining_attempts -= exc.attempts
-        except ValueError:  # LLM not configured
-            return None
-    return None
+        )
+        for build in llms
+    ]
+    try:
+        return invoke_llm_chain(
+            builders,
+            messages,
+            parse=GeneratedAnswer.model_validate,
+            attempts=MAX_LLM_ATTEMPTS,
+            label="Answer",
+        )
+    except LLMCallError:
+        return None
 
 
 def generate_response(

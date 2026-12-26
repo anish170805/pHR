@@ -20,6 +20,7 @@ from app.auth.schemas import LoginRequest, LoginResponse, UserResponse
 from app.auth.service import UserIdentity
 from app.auth.tokens import create_access_token, decode_access_token
 from app.config import get_settings
+from app.voice.session_store import get_voice_session_store
 from services.agent_service import get_session_store
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -149,6 +150,7 @@ def logout(request: Request, response: Response) -> None:
     if claims is not None:
         service.revoke_session(claims.employee_id, claims.session_id)
         get_session_store().clear_employee(claims.employee_id)
+        get_voice_session_store().revoke_employee(claims.employee_id)
     _clear_auth_cookies(response)
     response.headers["Cache-Control"] = "no-store"
 

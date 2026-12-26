@@ -17,6 +17,7 @@ from utils.llm_errors import (  # noqa: E402
     LLMCallError,
     classify_llm_error,
     invoke_llm,
+    invoke_llm_chain,
 )
 
 
@@ -116,3 +117,72 @@ def test_programming_error_not_retried_and_raised() -> None:
     with pytest.raises(TypeError):
         invoke_llm(_FailingLLM(), [], attempts=2, label="Router")
     assert calls == 1
+
+
+class _OutputLLM:
+    def __init__(self, *, error: Exception | None = None, result: str = "ok") -> None:
+        self.error = error
+        self.result = result
+        self.calls = 0
+
+    def invoke(self, messages):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def test_chain_falls_back_when_primary_unavailable() -> None:
+    primary = _OutputLLM(error=_StatusError(500))
+    fallback = _OutputLLM(result="from fallback")
+
+    result = invoke_llm_chain([lambda: primary, lambda: fallback], [], label="Router")
+
+    assert result == "from fallback"
+    assert (primary.calls, fallback.calls) == (2, 1)
+
+
+def test_chain_falls_back_when_primary_misconfigured() -> None:
+    primary = _OutputLLM(error=_StatusError(401))
+    fallback = _OutputLLM(result="from fallback")
+
+    result = invoke_llm_chain([lambda: primary, lambda: fallback], [], label="Router")
+
+    assert result == "from fallback"
+    assert (primary.calls, fallback.calls) == (1, 1)
+
+
+def test_chain_falls_back_when_primary_cannot_be_built() -> None:
+    def broken_builder():
+        raise ValueError("missing API key")
+
+    fallback = _OutputLLM(result="from fallback")
+
+    result = invoke_llm_chain([broken_builder, lambda: fallback], [], label="Router")
+
+    assert result == "from fallback"
+    assert fallback.calls == 1
+
+
+def test_chain_retries_bad_output_on_same_model_without_fallback() -> None:
+    primary = _OutputLLM(error=ValueError("invalid structured output"))
+    fallback = _OutputLLM(result="from fallback")
+
+    with pytest.raises(LLMCallError) as exc_info:
+        invoke_llm_chain([lambda: primary, lambda: fallback], [], label="Router")
+
+    assert exc_info.value.kind is FailureKind.BAD_OUTPUT
+    assert primary.calls == 2
+    assert fallback.calls == 0
+
+
+def test_chain_respects_total_attempt_cap_across_models() -> None:
+    primary = _OutputLLM(error=_StatusError(500))
+    fallback = _OutputLLM(error=_StatusError(503))
+
+    with pytest.raises(LLMCallError) as exc_info:
+        invoke_llm_chain([lambda: primary, lambda: fallback], [], label="Router")
+
+    assert exc_info.value.kind is FailureKind.UNAVAILABLE
+    assert primary.calls == 2
+    assert fallback.calls == 1
