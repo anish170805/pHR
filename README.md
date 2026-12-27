@@ -256,7 +256,3 @@ Known pre-existing full-suite issues (not ticket- or chat-history-related):
 - `tests\rag\test_threshold.py` fails at collection because it imports `langgraph_agent.rag`; the helpers live in `langgraph_agent.node_logics.rag`.
 - `tests\langgraph_agent\test_fixed_response.py` expects no `citation_ids` field in fixed replies, but `fixed_response` returns one.
 - `tests\langgraph_agent\test_routing_live.py` expects `CLARIFY` for `"Can I take leave next week?"` while the live router returns `RAG` + `MCP`.
-
-## More documentation
-
-Design documents are in [`context/`](context/), and detailed module notes are in [`context/implementation-notes.md`](context/implementation-notes.md).
