@@ -5,6 +5,7 @@ An HR and IT helpdesk with text chat and live voice. Policy questions are answer
 ## Features
 
 - Text chat with live progress, tool activity and policy citations
+- Persistent text-chat history: previous chats stay in a sidebar and can be reopened and continued
 - Voice mode: the agent greets first, with live transcript, waveform and mute/stop
 - One LangGraph agent and one security pipeline for both modes
 - Role-based access (Employee, HR, IT, Admin)
@@ -79,17 +80,17 @@ pHR/
 │   │   ├── security/        input and output guardrails
 │   │   ├── voice/           voice sessions, internal endpoint, LiveKit worker
 │   │   └── main.py          FastAPI entry point
-│   ├── db/                  connection, ticket store and migrations
+│   ├── db/                  connection, ticket and conversation stores, migrations
 │   ├── langgraph_agent/     graph, nodes, routing, prompts
 │   ├── mcp/                 MCP server, client, DB scripts
 │   ├── rag/                 load, chunk, embed, retrieve, evaluate
-│   ├── services/            agent service and session context
+│   ├── services/            agent service, persistent and in-memory session context
 │   ├── tests/
 │   └── utils/               LLM config and helpers
 ├── frontend/
 │   └── app/
 │       ├── api/backend/     proxy to FastAPI
-│       ├── components/      app shell, text chat, voice mode, waveform
+│       ├── components/      app shell, chat sidebar, text chat, voice mode, waveform
 │       └── page.tsx
 ├── data/
 │   ├── policies/            HR and IT policy documents
@@ -211,19 +212,35 @@ For an existing database, add the table once (safe to re-run). A fresh database 
 python backend\db\migrations\apply_tickets.py
 ```
 
-**Behaviour.** Ask to raise a ticket, or report a fault or HR problem. The agent asks for anything missing, shows a summary and creates the ticket only after a clear "yes". "No" or "cancel" discards it, a change such as "make it urgent" asks again, and an unrelated message drops the draft. "How do I..." questions are still answered from policy.
+**Behaviour.** Ask to raise a ticket, or report a fault or HR problem. The agent asks for anything missing, shows a summary and creates the ticket only after a clear "yes". "No" or "cancel" discards it, a change such as "make it urgent" asks again, and an unrelated message drops the draft. Ask to see the tickets you raised and the agent lists your own open tickets (an unconfirmed draft is dropped). "How do I..." questions are still answered from policy.
 
 **Input** (`create_ticket`, extra fields rejected): `title` (3-120), `description` (10-2000), `category` (`HR`, `IT`), `priority` (`low`, `medium`, `high`, `urgent`).
 
 **Output:** `success`, `ticket_id` (`PHR-1001` onwards), `status`, `category`, `priority`, `message`.
 
-**Persistence.** Table `tickets`, written through `DATABASE_URL`. One transaction takes a per-employee advisory lock, returns a matching open ticket (same category and title, ignoring case) or inserts a new one. The draft is in memory on the chat session.
+**Persistence.** Table `tickets`, written through `DATABASE_URL`. One transaction takes a per-employee advisory lock, returns a matching open ticket (same category and title, ignoring case) or inserts a new one. For text chats the unconfirmed draft is stored in the conversation row and survives restarts; voice sessions keep their draft in memory.
 
 **Security.** `employee_id` comes only from the signed-in session. Any role may raise tickets for itself only; there is no new permission. Every read filters by `employee_id`, the MCP role has no access to the table, square brackets are removed from the text, and database errors are never shown.
 
-**Testing.** From `backend\` with the venv active, run `python -m pytest tests\langgraph_agent\test_tickets.py -v` (31 tests using fake LLMs and a fake table). The same behaviour is covered through the real LangGraph wiring.
+**Testing.** From `backend\` with the venv active, run `python -m pytest tests\langgraph_agent\test_tickets.py -v` (34 tests using fake LLMs and a fake table). The same behaviour is covered through the real LangGraph wiring.
 
-**Limitations.** Drafts live in server memory and are lost on restart. Only clear whole-message replies such as `yes`, `confirm` or `go ahead` submit; `ok` does not. If a draft is already awaiting confirmation, asking to raise a ticket again re-shows that draft instead of starting a new one; say `no` or `cancel` first. Duplicate warnings rely on the model's title/category extraction, so a reworded title can still create a second ticket. There is no ticket status lookup yet. Pasting a Python traceback into a ticket may trip the output validator.
+**Limitations.** Voice drafts live in server memory and are lost on restart; text-chat drafts persist with the conversation. Only clear whole-message replies such as `yes`, `confirm` or `go ahead` submit; `ok` does not. If a draft is already awaiting confirmation, asking to raise a ticket again re-shows that draft instead of starting a new one; say `no` or `cancel` first. Duplicate warnings rely on the model's title/category extraction, so a reworded title can still create a second ticket. Ticket lookup lists your own open tickets only. Pasting a Python traceback into a ticket may trip the output validator.
+
+## Chat history (text only)
+
+Text conversations and their messages are stored in PostgreSQL (`conversations` and `messages`). The sidebar lists the signed-in employee's chats newest first; opening one loads its transcript, and sending a follow-up continues the same `conversation_id`. Voice mode still uses the in-memory session store.
+
+For an existing database, add the tables once (safe to re-run). A fresh database already gets them from `schema.sql`.
+
+```powershell
+python backend\db\migrations\apply_conversations.py
+```
+
+**Behaviour.** Each turn loads only the last `SESSION_MAX_MESSAGES` messages (default 12) into the agent context and keeps the full transcript in the database. A conversation is auto-titled from its first user message. Messages, citations, partial/failed-source flags and any unconfirmed ticket draft are committed together. Turns on the same conversation are serialized with a PostgreSQL advisory lock.
+
+**Endpoints.** `GET /conversations` lists owned chats, `GET /conversations/{id}/messages` returns the transcript, `PATCH /conversations/{id}` renames it, and `DELETE /conversations/{id}` deletes it. All reads filter by the authenticated `employee_id`; another employee's conversation returns 404. Mutations require the existing Origin and CSRF checks.
+
+**Testing.** Run `python -m pytest tests\chat\test_conversation_history.py -v` (7 tests using a fake conversation table, covering restart continuation, ownership, ticket draft persistence, serialized turns, HTTP sidebar/transcript/mutations, and sidebar ordering). `tests\chat\test_chat_integration.py` still covers the in-memory store used by voice.
 
 ## Tests
 
@@ -235,7 +252,7 @@ python -m pytest tests
 
 Some tests call live services and need real keys in `.env`.
 
-Known pre-existing full-suite issues (not ticket-related):
+Known pre-existing full-suite issues (not ticket- or chat-history-related):
 - `tests\rag\test_threshold.py` fails at collection because it imports `langgraph_agent.rag`; the helpers live in `langgraph_agent.node_logics.rag`.
 - `tests\langgraph_agent\test_fixed_response.py` expects no `citation_ids` field in fixed replies, but `fixed_response` returns one.
 - `tests\langgraph_agent\test_routing_live.py` expects `CLARIFY` for `"Can I take leave next week?"` while the live router returns `RAG` + `MCP`.

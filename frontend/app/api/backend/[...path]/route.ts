@@ -28,5 +28,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
 }
 
+export const DELETE = proxy;
 export const GET = proxy;
+export const PATCH = proxy;
 export const POST = proxy;

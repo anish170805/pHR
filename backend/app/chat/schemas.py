@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.security.input_validation import AgentTurnRequest
@@ -49,4 +52,60 @@ class ChatResponse(BaseModel):
     failed_sources: list[FailedSource] = Field(default_factory=list)
 
 
-__all__ = ["ChatCitation", "ChatRequest", "ChatResponse"]
+class ConversationSummary(BaseModel):
+    """Sidebar entry for one of the signed-in employee's chats."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    conversations: list[ConversationSummary] = Field(default_factory=list)
+
+
+class ConversationMessage(BaseModel):
+    """One persisted transcript message."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    role: Literal["user", "assistant"]
+    content: str
+    citations: list[ChatCitation] = Field(default_factory=list)
+    partial: bool = False
+    failed_sources: list[FailedSource] = Field(default_factory=list)
+    created_at: datetime
+
+
+class ConversationTranscript(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    messages: list[ConversationMessage] = Field(default_factory=list)
+
+
+class RenameConversationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=80)
+
+
+__all__ = [
+    "ChatCitation",
+    "ChatRequest",
+    "ChatResponse",
+    "ConversationListResponse",
+    "ConversationMessage",
+    "ConversationSummary",
+    "ConversationTranscript",
+    "RenameConversationRequest",
+]

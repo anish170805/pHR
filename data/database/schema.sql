@@ -88,4 +88,33 @@ CREATE TABLE tickets (
 
 CREATE INDEX ix_tickets_employee_status ON tickets (employee_id, status);
 
+-- Persistent text-chat history.
+CREATE TABLE conversations (
+    conversation_id VARCHAR(128) PRIMARY KEY,
+    employee_id     VARCHAR(10)  NOT NULL REFERENCES employees (employee_id)
+        ON DELETE CASCADE,
+    title           VARCHAR(200) NOT NULL DEFAULT 'New chat'
+        CHECK (char_length(title) >= 1),
+    ticket_draft    JSONB,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ix_conversations_employee_updated
+    ON conversations (employee_id, updated_at DESC);
+
+CREATE TABLE messages (
+    id              BIGINT       GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    conversation_id VARCHAR(128) NOT NULL REFERENCES conversations (conversation_id)
+        ON DELETE CASCADE,
+    role            VARCHAR(10)  NOT NULL CHECK (role IN ('user', 'assistant')),
+    content         TEXT         NOT NULL,
+    citations       JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    partial         BOOLEAN      NOT NULL DEFAULT FALSE,
+    failed_sources  JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ix_messages_conversation_id ON messages (conversation_id, id);
+
 COMMIT;

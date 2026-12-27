@@ -59,6 +59,7 @@ class _Table:
     def __init__(self) -> None:
         self.rows: list[dict] = []
         self.fail = False
+        self.fail_list = False
 
     def insert(self, employee_id, *, title, description, category, priority):
         if self.fail:
@@ -79,6 +80,8 @@ class _Table:
         return row, True
 
     def list_open(self, employee_id):
+        if self.fail_list:
+            raise RuntimeError("secret connection string")
         return [row for row in self.rows if row["employee_id"] == employee_id]
 
 
@@ -283,6 +286,57 @@ def test_role_change_clears_draft(chat) -> None:
     chat.say("Raise a ticket", route="TICKET", fields=IT_FIELDS)
     chat.say("yes", route="CLARIFY", role="hr")
     assert chat.table.rows == []
+
+
+def test_list_tickets_shows_only_own_and_drops_draft(chat) -> None:
+    chat.say("Raise a ticket", route="TICKET", fields=IT_FIELDS)
+    chat.say("yes")
+    chat.table.rows.append(
+        {
+            "ticket_id": "PHR-2000",
+            "employee_id": "E103",
+            "title": "Another employee's issue",
+            "description": "Not visible to E102 at all.",
+            "category": "HR",
+            "priority": "low",
+            "status": "open",
+        }
+    )
+    chat.say("Raise another ticket", route="TICKET", fields=HR_FIELDS)
+    assert chat.draft() is not None
+
+    reply = chat.say(
+        "Show me the tickets I raised",
+        route="TICKET",
+        fields={"action": "list_tickets"},
+    )
+
+    assert chat.draft() is None
+    assert "You have 1 open ticket:" in reply
+    assert "PHR-1001" in reply and IT_FIELDS["title"] in reply
+    assert "status: open, category: IT, priority: high" in reply
+    assert "PHR-2000" not in reply and "Another employee" not in reply
+    assert len(chat.table.rows) == 2
+
+    chat.say("yes", route="CLARIFY")
+    assert len(chat.table.rows) == 2
+
+
+def test_list_tickets_when_none(chat) -> None:
+    reply = chat.say(
+        "What tickets do I have?", route="TICKET", fields={"action": "list_tickets"}
+    )
+    assert reply == "You have no open tickets."
+
+
+def test_list_tickets_database_failure_drops_draft(chat) -> None:
+    chat.say("Raise a ticket", route="TICKET", fields=IT_FIELDS)
+    chat.table.fail_list = True
+    reply = chat.say(
+        "Show my tickets", route="TICKET", fields={"action": "list_tickets"}
+    )
+    assert "couldn't load your tickets" in reply and "secret" not in reply
+    assert chat.draft() is None
 
 
 @pytest.mark.parametrize(

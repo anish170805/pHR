@@ -67,13 +67,13 @@ def create_ticket(employee_id: str, data: TicketInput) -> TicketOutput:
     )
 
 
-def open_tickets(employee_id: str) -> list[dict]:
-    """The employee's own open tickets; empty if they cannot be read."""
+def open_tickets(employee_id: str) -> list[dict] | None:
+    """The employee's own open tickets; ``None`` if they cannot be read."""
     try:
         return tickets_db.list_open_tickets(employee_id)
-    except Exception as exc:  # noqa: BLE001 - duplicate flagging is best effort
+    except Exception as exc:  # noqa: BLE001 - details are never exposed
         logger.warning("Open ticket lookup failed: %s", type(exc).__name__)
-        return []
+        return None
 
 
 def clean_text(value: str | None, limit: int) -> str | None:
@@ -142,6 +142,20 @@ def confirm_message(draft: dict, *, voice: bool) -> str:
     return "\n".join(lines)
 
 
+def tickets_message(tickets: list[dict]) -> str:
+    if not tickets:
+        return "You have no open tickets."
+    noun = "ticket" if len(tickets) == 1 else "tickets"
+    lines = [f"You have {len(tickets)} open {noun}:"]
+    for ticket in tickets:
+        lines.append(
+            f"{ticket['ticket_id']} - {ticket['title']} "
+            f"(status: {ticket['status']}, category: {ticket['category']}, "
+            f"priority: {ticket['priority']})"
+        )
+    return "\n".join(lines)
+
+
 def result_message(result: TicketOutput) -> str:
     lead = (
         f"Your ticket {result.ticket_id} has been created."
@@ -165,4 +179,7 @@ def failure_message(*, voice: bool) -> str:
 CANCELLED_MESSAGE = "Okay, I have cancelled that ticket draft. Nothing was submitted."
 EXTRACTION_FAILED_MESSAGE = (
     "I couldn't read the ticket details just now. Please tell me the problem again."
+)
+TICKETS_UNAVAILABLE_MESSAGE = (
+    "I couldn't load your tickets right now. Please try again in a little while."
 )

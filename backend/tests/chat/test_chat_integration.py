@@ -351,6 +351,7 @@ def _fresh_chat_rate_limiter(monkeypatch):
 def session_store(monkeypatch):
     store = SessionStore(ttl_seconds=60, max_sessions=100)
     monkeypatch.setattr(agent_service, "get_session_store", lambda: store)
+    monkeypatch.setattr(agent_service, "get_conversation_store", lambda: store)
     monkeypatch.setattr(
         importlib.import_module("app.main"), "get_session_store", lambda: store
     )

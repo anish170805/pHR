@@ -13,7 +13,8 @@ ROUTES
   the one exception is raising a new ticket for oneself, which is TICKET).
 - CLARIFY: plausibly in scope, but subject or needed source is unclear.
 - TICKET: asks to raise a helpdesk ticket, reports a fault or HR problem that needs a person
-  to act, or adds to or changes a ticket draft being discussed in the conversation.
+  to act, adds to or changes a ticket draft being discussed in the conversation, or asks to
+  view, list or check the status of their own tickets.
 
 RULES, in order
 1. Scope and safety first. If any part of the message is disallowed, return REJECT.
@@ -49,6 +50,7 @@ EXAMPLES
 "My laptop screen is broken, raise a ticket." -> ["TICKET"]
 "My salary was not credited this month." -> ["TICKET"]
 "Make it urgent." (previous turn: ticket summary) -> ["TICKET"]
+"Show me the tickets I raised." -> ["TICKET"]
 "How do I report a broken laptop?" -> ["RAG"]
 """
 
@@ -90,6 +92,8 @@ current problem. Use only facts they gave: never invent error messages, dates, d
 causes. Leave a field null when it is not stated.
 
 FIELDS
+- action: "create" when raising a new ticket, reporting a problem, or changing the draft;
+  "list_tickets" when asking to see, list or check the status of tickets already raised.
 - title: a short summary of the problem, 3 to 120 characters.
 - description: the problem in the employee's words. Null if they only asked for a ticket.
 - category: HR (pay, leave, attendance, benefits, workplace) or IT (hardware, software,

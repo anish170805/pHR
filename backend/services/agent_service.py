@@ -20,6 +20,7 @@ from langgraph_agent.models.schema import (
     ExecutionMetadata,
 )
 
+from .conversation_store import ConversationStore, get_conversation_store
 from .session_store import SessionStore
 
 ToolEventHandler = Callable[[str, str], Awaitable[None]]
@@ -91,7 +92,7 @@ async def _run_agent_core(
     message: str,
     context: AgentContext,
     *,
-    store: SessionStore | None = None,
+    store: SessionStore | ConversationStore | None = None,
     graph: Any = None,
     on_tool_event: ToolEventHandler | None = None,
     on_status_event: StatusEventHandler | None = None,
@@ -100,7 +101,11 @@ async def _run_agent_core(
     if graph is None:
         from langgraph_agent.graph import graph
     if store is None:
-        store = get_session_store()
+        store = (
+            get_conversation_store()
+            if context.channel == "text"
+            else get_session_store()
+        )
 
     async with store.turn(context) as session:
         state = build_initial_state(context, message, session.history())
@@ -127,7 +132,7 @@ async def _run_agent_core(
             else result.get("ticket_draft")
         )
         if _should_remember(result):
-            session.append(message, result["response"])
+            session.append(message, result["response"], result=result)
 
     if result.get("response_error") == "GENERATION_FAILED":
         raise AgentUnavailableError()
@@ -168,7 +173,7 @@ async def run_agent(
     message: str,
     context: AgentContext,
     *,
-    store: SessionStore | None = None,
+    store: SessionStore | ConversationStore | None = None,
     graph: Any = None,
     injection_guard: Any = None,
     rate_limiter: Any = None,
@@ -197,4 +202,4 @@ async def run_agent(
     )
 
 
-__all__ = ["get_session_store", "run_agent"]
+__all__ = ["get_conversation_store", "get_session_store", "run_agent"]

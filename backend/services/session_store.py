@@ -56,7 +56,10 @@ class Session:
     def history(self) -> list[dict]:
         return [dict(message) for message in self._messages]
 
-    def append(self, user_message: str, response: str) -> None:
+    def append(
+        self, user_message: str, response: str, *, result: dict | None = None
+    ) -> None:
+        del result  # in-memory context stores only role and content
         if self.closed:  # ended while this turn was running
             return
         for role, content in (("user", user_message), ("assistant", response)):

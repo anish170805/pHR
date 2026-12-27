@@ -7,7 +7,7 @@ created without a clear yes to a summary the employee was shown.
 import asyncio
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -23,6 +23,7 @@ from ..node_logics.ticket import (
     CANCELLED_MESSAGE,
     DESCRIPTION_MAX,
     EXTRACTION_FAILED_MESSAGE,
+    TICKETS_UNAVAILABLE_MESSAGE,
     TITLE_MAX,
     TOOL_NAME,
     Category,
@@ -36,6 +37,7 @@ from ..node_logics.ticket import (
     failure_message,
     open_tickets,
     result_message,
+    tickets_message,
 )
 from ..prompts import TICKET_EXTRACTION_PROMPT
 
@@ -47,6 +49,7 @@ _DRAFT_FIELDS = ("title", "description", "category", "priority")
 class TicketExtraction(BaseModel):
     """Structured fields proposed by the model. Holds no identity."""
 
+    action: Literal["create", "list_tickets"] = "create"
     title: str | None = None
     description: str | None = None
     category: Category | None = None
@@ -133,11 +136,16 @@ async def ticket(state: AgentState, *, config: RunnableConfig = None) -> dict:
 
     tickets = await asyncio.to_thread(open_tickets, state["employee_id"])
     try:
-        found = await asyncio.to_thread(_extract, state, draft, tickets)
+        found = await asyncio.to_thread(_extract, state, draft, tickets or [])
     except (LLMCallError, ValueError):  # ValueError: LLM not configured
         # A requested change may be lost, so require a new summary before "yes".
         kept = {**draft, "awaiting_confirmation": False} if draft else None
         return _update(EXTRACTION_FAILED_MESSAGE, kept, "TICKET_FAILED")
+    if found.action == "list_tickets":
+        response = (
+            TICKETS_UNAVAILABLE_MESSAGE if tickets is None else tickets_message(tickets)
+        )
+        return _update(response, None)
 
     title = clean_text(found.title, TITLE_MAX) or draft.get("title")
     if title:

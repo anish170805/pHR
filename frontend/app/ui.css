@@ -45,6 +45,36 @@ body { font-family: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, sans
 .voice-controls button { min-width: 130px; border-radius: 999px; padding: 13px 24px; font-size: 16px; font-weight: 600; }
 .voice-controls button[aria-pressed="true"] { background: #eee; color: #101010; }
 
+.chat-workspace { flex: 1; min-width: 0; min-height: 0; width: 100%; display: flex; gap: 18px; padding-top: 16px; }
+.chat-sidebar { width: 260px; flex: 0 0 260px; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sidebar-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--foreground); }
+.new-chat-button { flex: 0 0 auto; border: 1px solid #383838; border-radius: 8px; background: #1c1c1c; color: #eee; padding: 7px 10px; font-size: 13px; cursor: pointer; }
+.new-chat-button:hover:not(:disabled) { border-color: #777; background: #252525; }
+.new-chat-button:disabled, .conversation-select:disabled, .conversation-delete:disabled { opacity: .5; cursor: not-allowed; }
+.new-chat-button:focus-visible, .conversation-select:focus-visible, .conversation-delete:focus-visible { outline: 2px solid #aaa; outline-offset: 2px; }
+.sidebar-error { margin: 0; color: #e1e1e1; font-size: 13px; line-height: 1.5; }
+.sidebar-empty { margin: 8px 2px; color: #999; font-size: 13px; line-height: 1.5; }
+.conversation-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-color: #444 transparent; }
+.conversation-item { display: flex; align-items: stretch; border: 1px solid transparent; border-radius: 10px; background: transparent; }
+.conversation-item:hover { border-color: #2f2f2f; background: #191919; }
+.conversation-item.active { border-color: #555; background: #242424; }
+.conversation-select { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; border: 0; border-radius: 10px; background: transparent; color: #ddd; padding: 10px; text-align: left; cursor: pointer; }
+.conversation-select:hover:not(:disabled) { color: #fff; }
+.conversation-title { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: #ededed; }
+.conversation-time { font-family: var(--font-mono), monospace; font-size: 11px; color: #888; }
+.conversation-delete { flex: 0 0 auto; border: 0; border-radius: 8px; background: transparent; color: #777; padding: 0 9px; font-size: 17px; line-height: 1; cursor: pointer; }
+.conversation-delete:hover:not(:disabled) { background: #333; color: #fff; }
+.chat-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.chat-main .chat-back { margin: 0 0 4px; }
+.chat-main .chat-screen { flex: 1; min-height: 0; }
+.chat-main .chat-history { padding-top: 18px; }
+.chat-loading { margin: 28px 0; color: #999; text-align: center; font-size: 14px; }
+.back-button:disabled { opacity: .5; cursor: not-allowed; }
+
+@media (max-width: 900px) { .chat-sidebar { width: 210px; flex-basis: 210px; padding: 12px; } .chat-workspace { gap: 12px; } }
+@media (max-width: 700px) { .chat-workspace { flex-direction: column; gap: 10px; padding-top: 10px; } .chat-sidebar { width: 100%; flex: 0 0 auto; max-height: 180px; } .conversation-list { max-height: 100px; } .chat-main .chat-back { margin-top: 0; } }
+
 @media (max-width: 760px) { .topbar-meta { gap: 8px; } .meta-item { padding: 0 10px; } .meta-label { display: none; } }
 @media (max-width: 520px) { .topbar-mode { display: none; } .meta-value { font-size: 12px; } .voice-controls button { min-width: 110px; } }
 @media (prefers-reduced-motion: reduce) { .dots i { animation: none; } }

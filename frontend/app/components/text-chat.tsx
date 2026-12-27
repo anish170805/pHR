@@ -20,6 +20,19 @@ type ChatResponse = {
   partial: boolean;
   failed_sources: FailedSource[];
 };
+type TranscriptMessage = {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  citations: Citation[];
+  partial: boolean;
+  failed_sources: FailedSource[];
+};
+type TranscriptResponse = {
+  conversation_id: string;
+  title: string;
+  messages: TranscriptMessage[];
+};
 type ApiError = { error?: { code?: string; message?: string } };
 type Message = {
   id: string;
@@ -175,30 +188,87 @@ export function ToolActivity({ events }: { events: ToolEvent[] }) {
 export function TextChat({
   conversationId,
   onConversationId,
+  onConversationUpdated,
+  onBusyChange,
   onSessionExpired,
 }: {
   conversationId: string | null;
   onConversationId: (id: string) => void;
+  onConversationUpdated?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   onSessionExpired: () => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [processing, setProcessing] = useState(false);
+  const [loadingConversation, setLoadingConversation] = useState(Boolean(conversationId));
   const [activeStatus, setActiveStatus] = useState("");
   const [activeToolEvents, setActiveToolEvents] = useState<ToolEvent[]>([]);
   const [error, setError] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const loadTokenRef = useRef(0);
+  const skipLoadRef = useRef<string | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, processing, activeStatus, activeToolEvents]);
 
+  useEffect(() => {
+    onBusyChange?.(processing);
+  }, [processing, onBusyChange]);
+
+  useEffect(() => {
+    const loadToken = ++loadTokenRef.current;
+    if (!conversationId) return;
+    if (skipLoadRef.current === conversationId) {
+      skipLoadRef.current = null;
+      return;
+    }
+    fetch(`/api/backend/conversations/${encodeURIComponent(conversationId)}/messages`, {
+      credentials: "same-origin",
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (loadToken !== loadTokenRef.current) return;
+        if (response.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        if (response.status === 404) {
+          setMessages([]);
+          setError("Conversation not found.");
+          return;
+        }
+        if (!response.ok) throw new Error("We couldn’t load this conversation. Please try again.");
+        const data = (await response.json()) as TranscriptResponse;
+        if (loadToken !== loadTokenRef.current) return;
+        setMessages(
+          (data.messages ?? []).map((message) => ({
+            id: String(message.id),
+            role: message.role,
+            content: message.content,
+            citations: message.citations ?? [],
+            partial: message.partial,
+            failed_sources: message.failed_sources ?? [],
+          })),
+        );
+      })
+      .catch((cause) => {
+        if (loadToken !== loadTokenRef.current) return;
+        setMessages([]);
+        setError(cause instanceof Error ? cause.message : "We couldn’t load this conversation. Please try again.");
+      })
+      .finally(() => {
+        if (loadToken === loadTokenRef.current) setLoadingConversation(false);
+      });
+  }, [conversationId, onSessionExpired]);
+
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || processing) return;
+    if (!message || processing || loadingConversation) return;
     const messageId = crypto.randomUUID();
     const toolEvents: ToolEvent[] = [];
     const observeToolEvent = (toolEvent: ToolEvent) => {
@@ -244,7 +314,11 @@ export function TextChat({
         (stage) => setActiveStatus(stageStatus[stage]),
         observeToolEvent,
       );
+      if (result.conversation_id !== conversationId) {
+        skipLoadRef.current = result.conversation_id;
+      }
       onConversationId(result.conversation_id);
+      onConversationUpdated?.();
       setMessages((previous) => [
         ...previous,
         {
@@ -284,8 +358,11 @@ export function TextChat({
   }
 
   return (
-    <section className="chat-screen" aria-label="Text chat" aria-busy={processing}>
+    <section className="chat-screen" aria-label="Text chat" aria-busy={processing || loadingConversation}>
       <div className="chat-history" aria-live="polite" aria-relevant="additions">
+        {loadingConversation && (
+          <p className="chat-loading" role="status">Loading conversation...</p>
+        )}
         {messages.map((message) => (
           <article className={`message-row ${message.role}`} key={message.id}>
             <div className={`message-bubble ${message.role}`}>
@@ -332,9 +409,9 @@ export function TextChat({
             onKeyDown={handleKeyDown}
             placeholder="Message pHR"
             rows={1}
-            disabled={processing}
+            disabled={processing || loadingConversation}
           />
-          <button className="send-button" type="submit" aria-label="Send message" disabled={!draft.trim() || processing}>
+          <button className="send-button" type="submit" aria-label="Send message" disabled={!draft.trim() || processing || loadingConversation}>
             <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none">
               <path d="M10 15.5V4.5m0 0L5.5 9m4.5-4.5L14.5 9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
