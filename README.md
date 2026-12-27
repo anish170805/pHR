@@ -246,6 +246,16 @@ python backend\db\migrations\apply_conversations.py
 
 **Testing.** Run `python -m pytest tests\chat\test_conversation_history.py -v` (7 tests using a fake conversation table, covering restart continuation, ownership, ticket draft persistence, serialized turns, HTTP sidebar/transcript/mutations, and sidebar ordering). `tests\chat\test_chat_integration.py` still covers the in-memory store used by voice.
 
+## PII and redaction
+
+Input messages and generated answers pass through deterministic PII redaction (`backend/app/security/pii.py`). Email addresses, US-style phone numbers, Indian mobile and landline numbers (including `+91`/`0091`, `0`-prefixed mobile and STD-code formats), SSNs and Luhn-valid payment card numbers are replaced with `[REDACTED_*]` markers. Employee IDs such as `E102`, dates, UUIDs and ordinary amounts are left unchanged.
+
+Team contacts published in the policy documents stay visible: `finance@acme.example`, `hr@acme.example`, `it-support@acme.example`, `payroll@acme.example`, `security@acme.example`, and the emergency helpdesk number `+91-80-0000-1911`. Every other email address or phone number is redacted. If a policy publishes a new team contact, add it to `_PUBLIC_EMAILS` or `_PUBLIC_PHONES` in `backend/app/security/pii.py`.
+
+Redaction runs before the agent sees the message and before the reply is returned. Stored text-chat history is also redacted, so reopening a chat shows the masked PII.
+
+**Testing.** Run `python -m pytest tests\security\test_pii.py -v`. The redaction sections in [chat.md](chat.md) show the live web-chat behavior for input PII and published IT support contacts.
+
 ## Tests
 
 ```powershell
@@ -260,3 +270,5 @@ Known pre-existing full-suite issues (not ticket- or chat-history-related):
 - `tests\rag\test_threshold.py` fails at collection because it imports `langgraph_agent.rag`; the helpers live in `langgraph_agent.node_logics.rag`.
 - `tests\langgraph_agent\test_fixed_response.py` expects no `citation_ids` field in fixed replies, but `fixed_response` returns one.
 - `tests\langgraph_agent\test_routing_live.py` expects `CLARIFY` for `"Can I take leave next week?"` while the live router returns `RAG` + `MCP`.
+
+See [chat.md](chat.md) for conversations from the web chat across Employee, HR, IT and Admin accounts, including tool activity, sources and access behavior.
