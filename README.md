@@ -69,6 +69,10 @@ flowchart TD
     M --> N([Reply on screen, spoken in voice mode])
 ```
 
+The compiled LangGraph graph (regenerate with `python backend\scripts\show_graph.py` from the project root or `python scripts\show_graph.py` from `backend`):
+
+![Compiled LangGraph agent graph](assets/langgraph_agent.png)
+
 ## Folder structure
 
 ```
@@ -92,10 +96,10 @@ pHR/
 │       ├── api/backend/     proxy to FastAPI
 │       ├── components/      app shell, chat sidebar, text chat, voice mode, waveform
 │       └── page.tsx
+├── assets/                  diagrams and images used in this README
 ├── data/
 │   ├── policies/            HR and IT policy documents
 │   └── database/            schema, row-level security, seed data
-├── context/                 design docs and progress tracking
 └── .env.example
 ```
 
