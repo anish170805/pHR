@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 
 from livekit.agents import (
     Agent,
@@ -20,6 +21,7 @@ from livekit.agents import (
     llm,
     room_io,
 )
+from livekit.agents.worker import ServerEnvOption
 
 from app.voice.backend_client import BackendClient, BackendError
 from app.voice.settings import get_worker_settings, load_env
@@ -130,9 +132,33 @@ class PhrVoiceAgent(Agent):
             await stream.aclose()
 
 
+def _worker_http_port() -> ServerEnvOption[int]:
+    """Bind the worker's HTTP health server to Render's $PORT when present.
+
+    On Render Web Services, exposing a second port (the 8081 production
+    default) makes Render detect an unexpected open port and restart the
+    instance. Local `dev` mode keeps the ephemeral default port.
+    """
+    raw = os.getenv("PORT", "").strip()
+    prod_port = 8081
+    if raw:
+        try:
+            prod_port = int(raw)
+        except ValueError:
+            raise ValueError(f"PORT must be an integer, got {raw!r}") from None
+        if not 1 <= prod_port <= 65535:
+            raise ValueError(f"PORT must be between 1 and 65535, got {prod_port}")
+    return ServerEnvOption(dev_default=0, prod_default=prod_port)
+
+
 load_env()
 settings = get_worker_settings()
-server = AgentServer()
+server = AgentServer(
+    host="0.0.0.0",
+    port=_worker_http_port(),
+    num_idle_processes=ServerEnvOption(dev_default=0, prod_default=1),
+    initialize_process_timeout=30.0,
+)
 
 
 @server.rtc_session(agent_name=settings.agent_name)
