@@ -1,7 +1,8 @@
 """FastAPI entry point for pHR."""
 
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -12,6 +13,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.auth.routes import router as auth_router
 from app.chat.conversations import router as conversations_router
 from app.chat.routes import router as chat_router
+from app.startup_warmup import (
+    run_startup_warmup,
+    should_skip_startup_warmup,
+    shutdown_startup_resources,
+)
 from app.voice.internal_routes import router as internal_router
 from app.voice.routes import router as voice_router
 from services.agent_service import get_session_store
@@ -62,8 +68,21 @@ def _error_response(
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    warmup_task: asyncio.Task | None = None
     async with get_session_store().lifecycle():
-        yield
+        if not should_skip_startup_warmup():
+            warmup_task = asyncio.create_task(
+                run_startup_warmup(), name="phr-startup-warmup"
+            )
+        try:
+            yield
+        finally:
+            if warmup_task is not None:
+                if not warmup_task.done():
+                    warmup_task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await warmup_task
+            await shutdown_startup_resources()
 
 
 app = FastAPI(title="pHR API", lifespan=lifespan)

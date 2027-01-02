@@ -20,6 +20,7 @@ Watch the product walkthrough: **[pHR demo video](https://drive.google.com/file/
 - [Agent flowchart](#agent-flowchart)
 - [Folder structure](#folder-structure)
 - [How to run](#how-to-run-windows-powershell)
+- [Latency and startup](#latency-and-startup)
 - [Tickets](#tickets)
 - [Chat history](#chat-history-text-only)
 - [PII and redaction](#pii-and-redaction)
@@ -31,6 +32,8 @@ Watch the product walkthrough: **[pHR demo video](https://drive.google.com/file/
 - **Text chat** with live progress, tool activity, and policy citations
 - **Persistent chat history**: conversations are stored in PostgreSQL, listed in a sidebar, and can be reopened and continued
 - **Voice mode**: the agent greets first, with live transcript, waveform, and mute/stop controls
+- **Low-latency first turn**: background startup warmup, reused RAG connections, and one persistent MCP stdio process
+- **Concise, direct answers**: no filler acknowledgements such as “Good question.” before replies
 - **Unified agent and security pipeline** for both text and voice
 - **Role-based access control** for Employee, HR, IT, and Admin roles
 - **Helpdesk tickets**: raise HR or IT tickets by text or voice, with explicit user confirmation
@@ -45,7 +48,7 @@ Watch the product walkthrough: **[pHR demo video](https://drive.google.com/file/
 | Agent | LangGraph, NeMo Guardrails |
 | Voice | LiveKit Agents (VAD, STT, TTS, turn detection) |
 | Retrieval | Weaviate Cloud (dense + BM25), Cohere embeddings |
-| Data | PostgreSQL with row-level security, FastMCP server |
+| Data | Neon PostgreSQL with row-level security, FastMCP server |
 | LLMs | Gemini, Groq, NVIDIA NIM (primary + fallback) |
 
 ## Architecture
@@ -107,6 +110,7 @@ pHR/
 │   │   ├── chat/            streaming chat API
 │   │   ├── security/        input and output guardrails
 │   │   ├── voice/           voice sessions, internal endpoint, LiveKit worker
+│   │   ├── startup_warmup.py background warmup for agent, guard, RAG, and MCP
 │   │   └── main.py          FastAPI entry point
 │   ├── db/                  connection, ticket and conversation stores, migrations
 │   ├── langgraph_agent/     graph, nodes, routing, prompts
@@ -114,7 +118,7 @@ pHR/
 │   ├── rag/                 load, chunk, embed, retrieve, evaluate
 │   ├── services/            agent service, persistent and in-memory session context
 │   ├── tests/
-│   └── utils/               LLM config and helpers
+│   └── utils/               LLM config, timing, and helpers
 ├── frontend/
 │   └── app/
 │       ├── api/backend/     proxy to FastAPI
@@ -133,7 +137,7 @@ pHR/
 
 - Python 3.11
 - Node.js
-- PostgreSQL 14+
+- Neon PostgreSQL (or local PostgreSQL 14+)
 - Accounts and API keys for Weaviate Cloud, Cohere, LiveKit, Google AI, Groq, and NVIDIA
 
 ### 1. Install dependencies
@@ -160,8 +164,9 @@ Fill in `.env`. For local development, check these settings:
 |---|---|
 | `COOKIE_SECURE` | `false` (local HTTP) |
 | `JWT_SECRET`, `CSRF_SECRET`, `INTERNAL_SERVICE_TOKEN` | Random secrets, see below |
-| `DATABASE_URL` | `phr_app` role on `phr_db` |
-| `MCP_DATABASE_URL` | `phr_mcp_ro` role on `phr_db` |
+| `DATABASE_URL` | Neon pooled (`-pooler`) URL; `postgresql://` is normalized to `postgresql+psycopg://` |
+| `DATABASE_URL_UNPOOLED` | Neon unpooled URL (migrations and session-level advisory locks) |
+| `MCP_DATABASE_URL` | Read-only `phr_mcp_ro` role on the Neon pooled host |
 | `SEED_USER_PASSWORD` | 12+ characters |
 | Service keys | `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `COHERE_API_KEY`, `LIVEKIT_*`, `GOOGLE_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY` |
 
@@ -173,17 +178,21 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 ### 3. Set up the database (once)
 
-In `psql` as `postgres`:
+The app expects a Neon project with its **pooled** connection string in
+`DATABASE_URL` and its **unpooled** connection string in
+`DATABASE_URL_UNPOOLED`. Both need `?sslmode=require`. Schema creation,
+migrations, and session-level advisory locks use the unpooled connection;
+normal app traffic uses the pooler (with psycopg prepared statements disabled
+for PgBouncer compatibility).
+
+In the Neon SQL Editor (or `psql` with the unpooled URL), create the read-only
+MCP role:
 
 ```sql
-CREATE ROLE phr_app LOGIN;
-\password phr_app
-CREATE DATABASE phr_db OWNER phr_app;
-CREATE ROLE phr_mcp_ro LOGIN;
-\password phr_mcp_ro
+CREATE ROLE phr_mcp_ro LOGIN PASSWORD 'REPLACE_WITH_A_STRONG_PASSWORD';
 ```
 
-Create and seed the tables:
+Create and seed the tables from the project root:
 
 ```powershell
 python backend\mcp\scripts\init_db.py
@@ -191,21 +200,22 @@ python backend\mcp\scripts\seed_db.py
 python backend\mcp\scripts\verify_db.py
 ```
 
-Grant read-only access, again in `psql` as `postgres`:
+Grant read-only access in the Neon SQL Editor:
 
 ```sql
-\c phr_db
-GRANT CONNECT ON DATABASE phr_db TO phr_mcp_ro;
+GRANT CONNECT ON DATABASE neondb TO phr_mcp_ro;
 GRANT USAGE ON SCHEMA public TO phr_mcp_ro;
 GRANT SELECT ON employees, leave_balances, leave_requests TO phr_mcp_ro;
 ALTER ROLE phr_mcp_ro SET default_transaction_read_only = on;
 ```
 
-Apply row-level security:
+Put that role's password into `MCP_DATABASE_URL` using the pooled host, then
+apply row-level security by running `data\database\rls.sql` in the Neon SQL
+Editor (or via `psql` with the unpooled connection string).
 
-```powershell
-psql -U phr_app -d phr_db -h localhost -f data\database\rls.sql
-```
+For local PostgreSQL instead of Neon, create `phr_app` / `phr_mcp_ro` on
+`phr_db`, put the local URLs in `.env`, and leave `DATABASE_URL_UNPOOLED`
+unset; direct operations fall back to `DATABASE_URL`.
 
 ### 4. Load the policies (once)
 
@@ -231,7 +241,15 @@ cd D:\pHR\frontend
 npm run dev
 ```
 
-Open http://localhost:3000 and sign in with a seeded account (see `data/database/seed_data.json`; the password is `SEED_USER_PASSWORD`). The MCP server starts automatically over stdio. The voice worker is only needed for voice mode.
+Open http://localhost:3000 and sign in with a seeded account (see `data/database/seed_data.json`; the password is `SEED_USER_PASSWORD`). One persistent MCP server process starts automatically over stdio. The voice worker is only needed for voice mode.
+
+## Latency and startup
+
+On FastAPI startup, a background task warms the LangGraph app and shared security pipeline, builds the NeMo injection guard, initializes the reusable Cohere embedder and Weaviate client (validating the policy collection once), and starts the persistent MCP stdio session. Startup is not blocked on warmup; failures are logged and normal lazy initialization still applies. Warmup is skipped under pytest/TestClient and can be disabled with `PHR_DISABLE_STARTUP_WARMUP=1`.
+
+RAG retrieval reuses one process-wide Weaviate client instead of reconnecting per query, runs blocking retrieval off the event loop, and uses async retry backoff. Watch for `startup_warmup stage=...` and `agent_turn_timing turn=... total_ms=...` logs to compare first-turn and later-turn latency; only fixed stage names and durations are logged, never transcripts, answers, prompts, PII, or secrets.
+
+Voice mode uses `VOICE_FILLER_DELAY_SECONDS` (default `0.6`, overridable in `.env`) before speaking a short filler while waiting for the first backend event.
 
 ## Tickets
 

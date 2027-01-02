@@ -24,19 +24,30 @@ TRANSIENT_ERROR_CODES = frozenset({"TIMEOUT", "UPSTREAM_ERROR"})
 
 ToolCaller = Callable[..., Awaitable[dict[str, Any]]]
 _client_loader: ToolCaller | None = None
+_client_module: Any = None
 
 
-def _load_default_caller() -> ToolCaller:
+def load_mcp_client_module() -> Any:
     """Load backend/mcp/client.py without colliding with the installed mcp SDK."""
-    global _client_loader
-    if _client_loader is not None:
-        return _client_loader
+    global _client_module
+    if _client_module is not None:
+        return _client_module
     client_path = Path(__file__).resolve().parents[2] / "mcp" / "client.py"
     spec = importlib.util.spec_from_file_location("phr_mcp_client", client_path)
     if spec is None or spec.loader is None:
         raise RuntimeError("Unable to load the MCP client module.")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    _client_module = module
+    return module
+
+
+def _load_default_caller() -> ToolCaller:
+    """Return the shared MCP client's ``call_tool`` entry point."""
+    global _client_loader
+    if _client_loader is not None:
+        return _client_loader
+    module = load_mcp_client_module()
     _client_loader = module.call_tool
     return _client_loader
 
@@ -149,4 +160,5 @@ __all__ = [
     "MAX_NODE_ATTEMPTS",
     "TRANSIENT_ERROR_CODES",
     "execute_mcp_tool",
+    "load_mcp_client_module",
 ]

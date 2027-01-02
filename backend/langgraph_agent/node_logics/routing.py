@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
 from utils.config import get_router_fallback_llm, get_router_llm
+from utils.timing import timed_stage
 
 from utils.llm_errors import (
     MAX_LLM_ATTEMPTS,
@@ -113,13 +114,14 @@ def intent_router(
     ]
 
     try:
-        decision = invoke_llm_chain(
-            builders,
-            messages,
-            parse=_parse_decision,
-            attempts=attempts,
-            label="Router",
-        )
+        with timed_stage("router_llm"):
+            decision = invoke_llm_chain(
+                builders,
+                messages,
+                parse=_parse_decision,
+                attempts=attempts,
+                label="Router",
+            )
     except LLMCallError as exc:
         reason = (
             CONTROLLED_FAILURE_REASON

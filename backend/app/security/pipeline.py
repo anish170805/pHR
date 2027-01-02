@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from langgraph_agent.models.schema import AgentContext, AgentResponse, ExecutionMetadata
+from utils.timing import timed_stage
 
 from .input_validation import validate_agent_turn_request
 from .nemo_injection import get_injection_guard
@@ -36,8 +37,10 @@ async def secure_agent_turn(
     if context.channel == "text":
         enforce_chat_rate_limit(context.employee_id, limiter=rate_limiter)
 
-    guard = injection_guard or get_injection_guard()
-    if await guard.is_injection(request.message):
+    with timed_stage("injection_guard"):
+        guard = injection_guard or get_injection_guard()
+        blocked = await guard.is_injection(request.message)
+    if blocked:
         return AgentResponse(
             answer=INJECTION_REFUSAL,
             metadata=ExecutionMetadata(route=["REJECT"]),

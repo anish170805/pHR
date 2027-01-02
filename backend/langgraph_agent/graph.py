@@ -16,7 +16,7 @@ from .nodes.fixed_response import fixed_response
 from .nodes.mcp_node import mcp_execution
 from .nodes.output_validation_node import validate_output
 from .nodes.parallel_node import rag_and_mcp
-from .nodes.rag_node import rag_retrieval
+from .nodes.rag_node import rag_retrieval_async as rag_retrieval
 from .nodes.response_node import generate_response
 from .nodes.ticket_node import ticket
 from .node_logics.routing import intent_router

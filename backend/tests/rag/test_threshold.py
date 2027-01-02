@@ -14,7 +14,10 @@ if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
 import rag.retrieval as retrieval  # noqa: E402
-from langgraph_agent.rag import build_retrieval_result, rag_retrieval_node  # noqa: E402
+from langgraph_agent.node_logics.rag import (  # noqa: E402
+    build_retrieval_result,
+    rag_retrieval_node,
+)
 
 
 def _fake_object(chunk_id: str, text: str, vector: list[float], score: float) -> SimpleNamespace:

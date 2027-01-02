@@ -14,7 +14,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from db.connection import DatabaseError, check_connection, describe_error, get_engine  # noqa: E402
+from db.connection import (  # noqa: E402
+    DatabaseError, check_connection, describe_error, get_direct_engine,
+)
 
 MIGRATION_FILE = Path(__file__).with_name("001_auth_sessions.sql")
 EXPECTED_COLUMNS = {"session_id", "employee_id", "created_at", "expires_at", "revoked_at"}
@@ -22,7 +24,7 @@ EXPECTED_COLUMNS = {"session_id", "employee_id", "created_at", "expires_at", "re
 
 def main() -> int:
     try:
-        engine = get_engine()
+        engine = get_direct_engine()
         check_connection(engine)
         inspector = inspect(engine)
         tables = set(inspector.get_table_names(schema="public"))

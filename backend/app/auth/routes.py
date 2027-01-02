@@ -71,8 +71,12 @@ def csrf_bootstrap(request: Request, response: Response) -> None:
     if raw_token:
         try:
             claims = decode_access_token(raw_token, settings)
-            binding = str(claims.session_id)
-            max_age = max(1, int((claims.expires_at - datetime.now(timezone.utc)).total_seconds()))
+            # A revoked/expired session can still carry a syntactically valid
+            # JWT. Only bind CSRF to it when the session is actually active;
+            # otherwise issue the login-bound token so sign-in can succeed.
+            if service.get_active_user(claims.employee_id, claims.session_id) is not None:
+                binding = str(claims.session_id)
+                max_age = max(1, int((claims.expires_at - datetime.now(timezone.utc)).total_seconds()))
         except InvalidTokenError:
             pass
     token = create_csrf_token(binding, settings.csrf_secret)

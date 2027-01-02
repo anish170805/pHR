@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import threading
 from typing import Any, Sequence
 
 import weaviate
@@ -46,6 +47,10 @@ except ImportError:  # pragma: no cover - exercised when running as a script
     )
 
 logger = logging.getLogger(__name__)
+
+_runtime_lock = threading.Lock()
+_embedder_cache: tuple[object, Embeddings] | None = None
+_client_cache: tuple[object, weaviate.WeaviateClient, set[str]] | None = None
 
 DEFAULT_TOP_K = 3
 # The evidence gate reads the best cosine over this many candidates, so the
@@ -261,6 +266,71 @@ def _close_client(client: weaviate.WeaviateClient) -> None:
         logger.debug("Failed to close Weaviate client cleanly.", exc_info=True)
 
 
+def _get_embedder(embeddings: Embeddings | None) -> Embeddings:
+    if embeddings is not None:
+        return embeddings
+    global _embedder_cache
+    with _runtime_lock:
+        # Include the provider function identity so tests monkeypatching the
+        # initializer never receive a stale cached client.
+        if _embedder_cache is None or _embedder_cache[0] is not initialize_embeddings:
+            _embedder_cache = (initialize_embeddings, initialize_embeddings())
+        return _embedder_cache[1]
+
+
+def _get_weaviate_client() -> weaviate.WeaviateClient:
+    global _client_cache
+    stale: weaviate.WeaviateClient | None = None
+    with _runtime_lock:
+        if (
+            _client_cache is None
+            or _client_cache[0] is not connect_weaviate
+        ):
+            if _client_cache is not None:
+                stale = _client_cache[1]
+            client = connect_weaviate()
+            _client_cache = (connect_weaviate, client, set())
+        else:
+            client = _client_cache[1]
+    if stale is not None:
+        _close_client(stale)
+    return client
+
+
+def _ensure_collection_validated(
+    client: weaviate.WeaviateClient,
+    collection_name: str,
+) -> None:
+    with _runtime_lock:
+        if _client_cache is None or _client_cache[1] is not client:
+            _validate_collection_exists(client, collection_name)
+            return
+        validated = _client_cache[2]
+        if collection_name in validated:
+            return
+        _validate_collection_exists(client, collection_name)
+        validated.add(collection_name)
+
+
+def warmup_retrieval(collection_name: str | None = None) -> None:
+    """Initialize reusable RAG resources and validate the collection once."""
+    resolved_name = _resolve_collection_name(collection_name)
+    _get_embedder(None)
+    client = _get_weaviate_client()
+    _ensure_collection_validated(client, resolved_name)
+
+
+def close_retrieval_resources() -> None:
+    """Close the shared Weaviate client and clear cached RAG resources."""
+    global _embedder_cache, _client_cache
+    with _runtime_lock:
+        client = _client_cache[1] if _client_cache is not None else None
+        _embedder_cache = None
+        _client_cache = None
+    if client is not None:
+        _close_client(client)
+
+
 def _validate_cosine_index(
     client: weaviate.WeaviateClient,
     collection_name: str,
@@ -388,46 +458,43 @@ Raises:
     resolved_min_similarity = _resolve_min_similarity(min_similarity)
     resolved_alpha = _resolve_hybrid_alpha(alpha)
     resolved_name = _resolve_collection_name(collection_name)
-    embedder = embeddings or initialize_embeddings()
+    embedder = _get_embedder(embeddings)
     access_filter = _build_access_filter(resolved_role)
 
-    client = connect_weaviate()
+    client = _get_weaviate_client()
+    _ensure_collection_validated(client, resolved_name)
+
     try:
-        _validate_collection_exists(client, resolved_name)
+        query_vector = embed_query(normalized_query, embeddings=embedder)
+    except Exception as exc:  # noqa: BLE001 - normalize embedding failures
+        raise RetrievalQueryError(
+            f"Failed to embed retrieval query for Weaviate collection "
+            f"'{resolved_name}' ({type(exc).__name__}): {exc}"
+        ) from exc
 
-        try:
-            query_vector = embed_query(normalized_query, embeddings=embedder)
-        except Exception as exc:  # noqa: BLE001 - normalize embedding failures
-            raise RetrievalQueryError(
-                f"Failed to embed retrieval query for Weaviate collection "
-                f"'{resolved_name}' ({type(exc).__name__}): {exc}"
-            ) from exc
-
-        collection = client.collections.get(resolved_name)
-        try:
-            # Hybrid search: BM25 keyword matching + vector similarity
-            # with Rank-Fusion (RRF) ranking.
-            # alpha=1.0 => pure vector (near_vector behaviour).
-            # alpha=0.0 => pure BM25.
-            response = collection.query.hybrid(
-                query=normalized_query,
-                vector=query_vector,
-                limit=max(resolved_k, GATE_CANDIDATES),
-                query_properties=list(BM25_PROPERTIES),
-                fusion_type=HybridFusion.RANKED,
-                filters=access_filter,
-                return_properties=_RETURN_PROPERTIES,
-                return_metadata=MetadataQuery(score=True, distance=True),
-                include_vector=True,
-                alpha=resolved_alpha,
-            )
-        except Exception as exc:  # noqa: BLE001 - normalize query failures
-            raise RetrievalQueryError(
-                f"Hybrid query against Weaviate collection "
-                f"'{resolved_name}' failed ({type(exc).__name__}): {exc}"
-            ) from exc
-    finally:
-        _close_client(client)
+    collection = client.collections.get(resolved_name)
+    try:
+        # Hybrid search: BM25 keyword matching + vector similarity
+        # with Rank-Fusion (RRF) ranking.
+        # alpha=1.0 => pure vector (near_vector behaviour).
+        # alpha=0.0 => pure BM25.
+        response = collection.query.hybrid(
+            query=normalized_query,
+            vector=query_vector,
+            limit=max(resolved_k, GATE_CANDIDATES),
+            query_properties=list(BM25_PROPERTIES),
+            fusion_type=HybridFusion.RANKED,
+            filters=access_filter,
+            return_properties=_RETURN_PROPERTIES,
+            return_metadata=MetadataQuery(score=True, distance=True),
+            include_vector=True,
+            alpha=resolved_alpha,
+        )
+    except Exception as exc:  # noqa: BLE001 - normalize query failures
+        raise RetrievalQueryError(
+            f"Hybrid query against Weaviate collection "
+            f"'{resolved_name}' failed ({type(exc).__name__}): {exc}"
+        ) from exc
 
     all_documents = [
         _build_document(

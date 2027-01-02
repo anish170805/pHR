@@ -18,6 +18,7 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
 from utils.config import get_mcp_selection_fallback_llm, get_mcp_selection_llm
+from utils.timing import timed_stage
 
 from utils.llm_errors import LLMCallError, invoke_llm_chain
 from ..events import TOOL_EVENT, aemit_status
@@ -155,7 +156,8 @@ async def mcp_execution(
     """Return ``tool_call``, ``mcp_result`` and ``mcp_error`` only."""
     await aemit_status("checking_records", config)
     try:
-        selection = await asyncio.to_thread(_select_tool, state, llm)
+        with timed_stage("mcp_selection_llm"):
+            selection = await asyncio.to_thread(_select_tool, state, llm)
     except (LLMCallError, ValueError):  # ValueError: LLM not configured
         return _update(None, None, "SELECTION_FAILED")
 
@@ -179,7 +181,10 @@ async def mcp_execution(
             TOOL_EVENT, {"tool": tool, "status": "started"}, config=config
         )
     try:
-        result = await execute_mcp_tool(state["employee_id"], tool, args, call=call)
+        with timed_stage("mcp_tool_execution"):
+            result = await execute_mcp_tool(
+                state["employee_id"], tool, args, call=call
+            )
     except Exception as exc:  # noqa: BLE001 - preserve completion for graph fan-in
         logger.warning("MCP execution failed unexpectedly: %s", type(exc).__name__)
         if config is not None:

@@ -3,6 +3,7 @@
 Retrieval, access filtering and result shaping stay in ``..rag``.
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -12,9 +13,10 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
 from utils.config import get_query_rewrite_fallback_llm, get_query_rewrite_llm
+from utils.timing import timed_stage
 
 from utils.llm_errors import MAX_LLM_ATTEMPTS, LLMCallError, invoke_llm_chain
-from ..events import emit_status
+from ..events import aemit_status, emit_status
 from ..prompts import QUERY_REWRITE_PROMPT, ROUTER_USER_TEMPLATE
 from ..node_logics.rag import rag_retrieval_node
 from ..models.states import AgentState
@@ -83,19 +85,56 @@ def rag_retrieval(
     """Return ``retrieved_chunks`` and ``rag_error`` only."""
     emit_status("searching_policies", config)
     try:
-        search_state = {**state, "user_message": _search_query(state, llm)}
+        with timed_stage("query_rewrite"):
+            query = _search_query(state, llm)
+        search_state = {**state, "user_message": query}
 
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            update = rag_retrieval_node(search_state, retrieve=retrieve)
-            # No evidence and permission denials are final; only failures retry.
-            if update["rag_error"] != "RETRIEVAL_FAILED" or attempt == MAX_ATTEMPTS:
-                break
-            logger.info("Retrying retrieval (attempt %d/%d).", attempt, MAX_ATTEMPTS)
-            time.sleep(BACKOFF_SECONDS)
+        with timed_stage("rag_retrieval"):
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                update = rag_retrieval_node(search_state, retrieve=retrieve)
+                # No evidence and permission denials are final; only failures retry.
+                if update["rag_error"] != "RETRIEVAL_FAILED" or attempt == MAX_ATTEMPTS:
+                    break
+                logger.info(
+                    "Retrying retrieval (attempt %d/%d).", attempt, MAX_ATTEMPTS
+                )
+                time.sleep(BACKOFF_SECONDS)
         return update
     except Exception as exc:  # noqa: BLE001 - record branch failure for fan-in
         logger.warning("RAG branch failed unexpectedly: %s", type(exc).__name__)
         return {"retrieved_chunks": [], "rag_error": "RETRIEVAL_FAILED"}
 
 
-__all__ = ["rag_retrieval"]
+async def rag_retrieval_async(
+    state: AgentState,
+    *,
+    llm: Any = None,
+    retrieve: Any = None,
+    config: RunnableConfig | None = None,
+) -> dict:
+    """Async graph node: keep blocking retrieval work off the event loop."""
+    await aemit_status("searching_policies", config)
+    try:
+        with timed_stage("query_rewrite"):
+            query = await asyncio.to_thread(_search_query, state, llm)
+        search_state = {**state, "user_message": query}
+
+        with timed_stage("rag_retrieval"):
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                update = await asyncio.to_thread(
+                    rag_retrieval_node, search_state, retrieve=retrieve
+                )
+                # No evidence and permission denials are final; only failures retry.
+                if update["rag_error"] != "RETRIEVAL_FAILED" or attempt == MAX_ATTEMPTS:
+                    break
+                logger.info(
+                    "Retrying retrieval (attempt %d/%d).", attempt, MAX_ATTEMPTS
+                )
+                await asyncio.sleep(BACKOFF_SECONDS)
+        return update
+    except Exception as exc:  # noqa: BLE001 - record branch failure for fan-in
+        logger.warning("RAG branch failed unexpectedly: %s", type(exc).__name__)
+        return {"retrieved_chunks": [], "rag_error": "RETRIEVAL_FAILED"}
+
+
+__all__ = ["rag_retrieval", "rag_retrieval_async"]

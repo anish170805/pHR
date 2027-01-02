@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -19,9 +21,17 @@ from langgraph_agent.models.schema import (
     Citation,
     ExecutionMetadata,
 )
+from utils.timing import (
+    begin_turn_timings,
+    format_timings,
+    next_turn_number,
+    timed_stage,
+)
 
 from .conversation_store import ConversationStore, get_conversation_store
 from .session_store import SessionStore
+
+logger = logging.getLogger(__name__)
 
 ToolEventHandler = Callable[[str, str], Awaitable[None]]
 StatusEventHandler = Callable[[str], Awaitable[None]]
@@ -111,20 +121,21 @@ async def _run_agent_core(
         state = build_initial_state(context, message, session.history())
         if session.ticket_draft:
             state["ticket_draft"] = dict(session.ticket_draft)
-        if on_tool_event is not None or on_status_event is not None:
-            result = await graph.ainvoke(
-                state,
-                config={
-                    "callbacks": [
-                        _AgentEventHandler(
-                            on_tool_event=on_tool_event,
-                            on_status_event=on_status_event,
-                        )
-                    ]
-                },
-            )
-        else:
-            result = await graph.ainvoke(state)
+        with timed_stage("agent_graph"):
+            if on_tool_event is not None or on_status_event is not None:
+                result = await graph.ainvoke(
+                    state,
+                    config={
+                        "callbacks": [
+                            _AgentEventHandler(
+                                on_tool_event=on_tool_event,
+                                on_status_event=on_status_event,
+                            )
+                        ]
+                    },
+                )
+            else:
+                result = await graph.ainvoke(state)
         # A blocked reply was never shown, so nothing may be confirmed against it.
         session.set_ticket_draft(
             None
@@ -183,6 +194,10 @@ async def run_agent(
     """Run a text or voice turn through the shared security pipeline."""
     from app.security.pipeline import secure_agent_turn
 
+    turn_number = next_turn_number()
+    timings = begin_turn_timings()
+    started = time.perf_counter()
+
     async def invoke(safe_message: str, trusted_context: AgentContext) -> AgentResponse:
         return await _run_agent_core(
             safe_message,
@@ -193,13 +208,24 @@ async def run_agent(
             on_status_event=on_status_event,
         )
 
-    return await secure_agent_turn(
-        message,
-        context,
-        agent=invoke,
-        injection_guard=injection_guard,
-        rate_limiter=rate_limiter,
-    )
+    try:
+        return await secure_agent_turn(
+            message,
+            context,
+            agent=invoke,
+            injection_guard=injection_guard,
+            rate_limiter=rate_limiter,
+        )
+    finally:
+        total_ms = (time.perf_counter() - started) * 1000.0
+        # Fixed stage names and durations only; never transcript or answer text.
+        logger.info(
+            "agent_turn_timing turn=%d channel=%s total_ms=%.1f %s",
+            turn_number,
+            context.channel,
+            total_ms,
+            format_timings(timings),
+        )
 
 
 __all__ = ["get_conversation_store", "get_session_store", "run_agent"]

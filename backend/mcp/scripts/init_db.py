@@ -13,7 +13,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from db.connection import (
-    DATABASE_DIR, TABLES, DatabaseError, check_connection, describe_error, get_engine,
+    DATABASE_DIR, TABLES, DatabaseError, check_connection, describe_error,
+    get_direct_engine,
 )
 
 
@@ -43,7 +44,7 @@ def init_schema(engine: Engine) -> bool:
 
 def main() -> int:
     try:
-        engine = get_engine()
+        engine = get_direct_engine()
         check_connection(engine)
         created = init_schema(engine)
     except (DatabaseError, OSError) as exc:

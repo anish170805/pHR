@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from .connection import get_engine
+from .connection import get_direct_engine, get_engine
 
 logger = logging.getLogger(__name__)
 
@@ -106,28 +106,39 @@ def _conversation_row(row: Any) -> dict:
 class PostgresConversationRepository:
     """Synchronous SQL operations; call from a worker thread on the event loop."""
 
-    def __init__(self, engine: Any = None) -> None:
+    def __init__(self, engine: Any = None, lock_engine: Any = None) -> None:
         self._engine = engine
+        # Keep the injected engine for tests/fakes; production uses the unpooled
+        # Neon endpoint because session-level advisory locks need a pinned session.
+        self._lock_engine = lock_engine if lock_engine is not None else engine
 
     @property
     def engine(self) -> Any:
         return self._engine or get_engine()
 
+    @property
+    def lock_engine(self) -> Any:
+        return self._lock_engine or get_direct_engine()
+
     def acquire_lock(self, conversation_id: str) -> Any:
-        conn = self.engine.connect()
+        conn = self.lock_engine.connect()
         try:
             conn.execute(_LOCK, {"key": _lock_key(conversation_id)})
             conn.commit()
             return conn
         except Exception:
+            # Drop the connection so a backend with a session lock is not pooled.
+            conn.invalidate()
             conn.close()
             raise
 
     def release_lock(self, conn: Any, conversation_id: str) -> None:
+        released = False
         try:
             try:
                 conn.execute(_UNLOCK, {"key": _lock_key(conversation_id)})
                 conn.commit()
+                released = True
             except SQLAlchemyError:
                 logger.warning("Conversation lock release failed.")
                 try:
@@ -135,6 +146,11 @@ class PostgresConversationRepository:
                 except SQLAlchemyError:
                     pass
         finally:
+            if not released:
+                try:
+                    conn.invalidate()
+                except SQLAlchemyError:
+                    pass
             conn.close()
 
     def load_conversation(self, conn: Any, conversation_id: str) -> dict | None:

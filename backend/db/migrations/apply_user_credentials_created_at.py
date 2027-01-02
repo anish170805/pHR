@@ -14,7 +14,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from db.connection import DatabaseError, check_connection, describe_error, get_engine  # noqa: E402
+from db.connection import (  # noqa: E402
+    DatabaseError, check_connection, describe_error, get_direct_engine,
+)
 
 MIGRATION_FILE = Path(__file__).with_name("002_user_credentials_created_at.sql")
 
@@ -37,7 +39,7 @@ def _created_at_is_valid(engine) -> bool:
 
 def main() -> int:
     try:
-        engine = get_engine()
+        engine = get_direct_engine()
         check_connection(engine)
         tables = set(inspect(engine).get_table_names(schema="public"))
         if "user_credentials" not in tables:

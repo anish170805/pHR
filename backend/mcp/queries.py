@@ -12,19 +12,26 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
+_POSTGRES_DRIVERS = {"postgres", "postgresql", "postgresql+psycopg", "postgres+psycopg"}
+
 
 @lru_cache(maxsize=1)
 def get_engine():
-    url = os.getenv("MCP_DATABASE_URL")
-    if not url:
+    raw_url = os.getenv("MCP_DATABASE_URL")
+    if not raw_url:
         raise RuntimeError("MCP_DATABASE_URL is not set")
+    url = make_url(raw_url)
+    if url.drivername not in _POSTGRES_DRIVERS:
+        raise RuntimeError("MCP_DATABASE_URL must be a PostgreSQL URL")
+    url = url.set(drivername="postgresql+psycopg")
     return create_engine(
-        url, pool_pre_ping=True, hide_parameters=True,
-        connect_args={"connect_timeout": 10},
+        url, pool_pre_ping=True, pool_recycle=1800, hide_parameters=True,
+        connect_args={"connect_timeout": 10, "prepare_threshold": None},
     )
 
 

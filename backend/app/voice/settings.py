@@ -96,6 +96,6 @@ def get_worker_settings() -> WorkerSettings:
         stt_language=_text("STT_LANGUAGE", "en"),
         tts_model=_text("TTS_MODEL", "cartesia/sonic-3"),
         tts_voice=_text("TTS_VOICE", "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc"),
-        filler_delay_seconds=_number("VOICE_FILLER_DELAY_SECONDS", 1.2),
+        filler_delay_seconds=_number("VOICE_FILLER_DELAY_SECONDS", 0.6),
         request_timeout_seconds=_number("REQUEST_TIMEOUT_SECONDS", 60),
     )

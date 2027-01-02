@@ -360,6 +360,28 @@ def test_auth_35_logout_revokes_session_and_rejects_subsequent_requests(monkeypa
     assert all(session["revoked"] for session in fake.sessions.values())
 
 
+def test_login_succeeds_with_revoked_auth_cookie(monkeypatch) -> None:
+    fake = StatefulFakeService()
+    install_fake_service(monkeypatch, fake)
+
+    with TestClient(app) as client:
+        accepted, _ = login(client)
+        assert accepted.status_code == 200
+        auth_token = client.cookies.get("phr_access")
+        session_csrf = client.cookies.get("phr_csrf")
+        logout = client.post(
+            "/auth/logout",
+            headers={"Origin": ORIGIN, "X-CSRF-Token": session_csrf},
+        )
+        assert logout.status_code == 204
+
+        # Simulate a browser that still holds the revoked JWT cookie.
+        client.cookies.set("phr_access", auth_token)
+        retry, _ = login(client)
+
+    assert retry.status_code == 200
+
+
 def test_login_rate_limit_returns_429_with_retry_after_and_blocks_authentication(monkeypatch) -> None:
     fake = StatefulFakeService()
     install_fake_service(monkeypatch, fake)

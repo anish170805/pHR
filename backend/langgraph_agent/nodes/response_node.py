@@ -9,6 +9,7 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
 from utils.config import get_fallback_llm, get_primary_llm
+from utils.timing import timed_stage
 
 from ..events import emit_status
 from .fixed_response import UNAVAILABLE_MESSAGE
@@ -70,13 +71,14 @@ def _ask_llm(state: AgentState, chunks: list, record: dict | None, llms) -> Gene
         for build in llms
     ]
     try:
-        return invoke_llm_chain(
-            builders,
-            messages,
-            parse=GeneratedAnswer.model_validate,
-            attempts=MAX_LLM_ATTEMPTS,
-            label="Answer",
-        )
+        with timed_stage("answer_llm"):
+            return invoke_llm_chain(
+                builders,
+                messages,
+                parse=GeneratedAnswer.model_validate,
+                attempts=MAX_LLM_ATTEMPTS,
+                label="Answer",
+            )
     except LLMCallError:
         return None
 
