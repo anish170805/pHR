@@ -6,7 +6,15 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import os
+
+# The forkserver preload by default loads the ~450 MB local end-of-turn model.
+# That OOM-kills / stalls the 512 MB Render free instance; we use LiveKit's
+# cloud turn detector instead, so skip the local model preload.
+os.environ.setdefault("LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE", "0")
+
+from aiohttp import web
 
 from livekit.agents import (
     Agent,
@@ -21,6 +29,7 @@ from livekit.agents import (
     llm,
     room_io,
 )
+from livekit.agents.utils import http_server as _livekit_http_server
 from livekit.agents.worker import ServerEnvOption
 
 from app.voice.backend_client import BackendClient, BackendError
@@ -151,14 +160,45 @@ def _worker_http_port() -> ServerEnvOption[int]:
     return ServerEnvOption(dev_default=0, prod_default=prod_port)
 
 
+_OriginalHttpServer = _livekit_http_server.HttpServer
+
+
+class _HealthAliasHttpServer(_OriginalHttpServer):
+    """LiveKit HTTP server with a permanent /health liveness route.
+
+    Render web services are often configured with Health Check Path /health.
+    LiveKit only serves / and /worker, and its / returns 503 until the worker
+    finishes prewarming and registers with LiveKit, which can make Render
+    restart the instance in a loop.
+    """
+
+    def __init__(self, host: str, port: int) -> None:
+        super().__init__(host, port)
+
+        async def health(_: web.Request) -> web.Response:
+            return web.Response(text="OK")
+
+        self.app.router.add_get("/health", health)
+
+
+_livekit_http_server.HttpServer = _HealthAliasHttpServer
+
+
 load_env()
 settings = get_worker_settings()
 server = AgentServer(
     host="0.0.0.0",
     port=_worker_http_port(),
+    # On Render's free 0.1 CPU instance the default 0.7 threshold marks the
+    # worker "at full capacity" during startup, so let it accept one call.
+    load_threshold=ServerEnvOption(dev_default=math.inf, prod_default=1.0),
     num_idle_processes=ServerEnvOption(dev_default=0, prod_default=1),
     initialize_process_timeout=30.0,
 )
+# Answer Render's / health check while the idle process is still prewarming.
+# LiveKit only uses this sentinel before registration; the real worker id is
+# set once it connects. livekit-agents is pinned to 1.9.0.
+server._id = "starting"
 
 
 @server.rtc_session(agent_name=settings.agent_name)
@@ -186,7 +226,9 @@ async def entrypoint(ctx: JobContext) -> None:
         llm=_BackendLLM(),
         tts=inference.TTS(settings.tts_model, voice=settings.tts_voice),
         turn_handling=TurnHandlingOptions(
-            turn_detection=inference.TurnDetector(),
+            # "v1" uses the LiveKit cloud turn detector; the default "v1-mini"
+            # loads a ~450 MB local model that does not fit Render's 512 MB.
+            turn_detection=inference.TurnDetector(version="v1", local_fallback=False),
             preemptive_generation={"enabled": False},
         ),
     )
